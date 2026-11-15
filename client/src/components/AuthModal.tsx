@@ -132,7 +132,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       setIsOtpSent(true);
       setResendCountdown(30);
-      setSuccessMessage(data.message || `A 6-digit verification code has been sent to ${email}.`);
+      setSuccessMessage(data.message || `verification code has been sent to ${email}.`);
     } catch (err: any) {
       setError(err.message || 'Unable to send verification email. Please try again.');
     } finally {
@@ -153,7 +153,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     const cleanOtp = otp.trim().replace(/\D/g, '');
     if (cleanOtp.length !== 6) {
-      setError('Please enter the 6-digit verification code sent to your email.');
+      setError('Please enter the verification code sent to your email.');
       return;
     }
 
@@ -267,7 +267,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     const cleanOtp = otp.trim().replace(/\D/g, '');
     if (cleanOtp.length !== 6) {
-      setError('Please enter the 6-digit verification code.');
+      setError('Please enter the verification code.');
       return;
     }
 
@@ -349,10 +349,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ? 'Verify Your Email'
                     : 'Create your Account'
                   : mode === 'forgot_password'
-                  ? isOtpSent
-                    ? 'Set New Password'
-                    : 'Reset Password'
-                  : 'Welcome Back'}
+                    ? isOtpSent
+                      ? 'Set New Password'
+                      : 'Reset Password'
+                    : 'Welcome Back'}
               </h3>
               <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', margin: '0.2rem 0 0 0' }}>
                 {mode === 'signup'
@@ -360,10 +360,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ? `Enter code sent to ${email}`
                     : 'Access your private personal dashboard'
                   : mode === 'forgot_password'
-                  ? isOtpSent
-                    ? `Verification code sent to ${email}`
-                    : "We'll send an OTP to your email to verify"
-                  : 'Sign in with your email & password'}
+                    ? isOtpSent
+                      ? `Verification code sent to ${email}`
+                      : "We'll send an OTP to your email to verify"
+                    : 'Sign in with your email & password'}
               </p>
             </div>
           </div>
@@ -554,7 +554,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <LuMail size={24} />
               </div>
               <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: 0 }}>
-                Please enter the 6-digit code sent to
+                Please enter the verification code sent to
               </p>
               <p style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', margin: '0.2rem 0 0' }}>
                 {email}
@@ -562,7 +562,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="form-group" style={{ marginBottom: '1.25rem' }}>
-              <label style={{ textAlign: 'center', display: 'block' }}>6-Digit Verification Code</label>
+              <label style={{ textAlign: 'center', display: 'block' }}>Verification Code</label>
               <input
                 type="text"
                 inputMode="numeric"
@@ -763,7 +763,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <form onSubmit={handleResetPassword}>
             <div className="form-group" style={{ marginBottom: '0.85rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-                <label style={{ margin: 0 }}>6-Digit Verification Code</label>
+                <label style={{ margin: 0 }}>Verification Code</label>
                 <button
                   type="button"
                   onClick={handleResendOtp}
@@ -802,7 +802,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-              <label>New Password (min 6 characters)</label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <span>New Password</span>
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 500 }}>(min 6 characters)</span>
+              </label>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <input
                   type={showPassword ? 'text' : 'password'}

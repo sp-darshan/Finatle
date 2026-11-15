@@ -44,6 +44,24 @@ interface CustomPersonEntry {
   amount: string;
 }
 
+const formatToInputDate = (d?: string | Date | null) => {
+  if (!d) return '';
+  const dateObj = new Date(d);
+  if (isNaN(dateObj.getTime())) return '';
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getTodayDateString = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   isOpen,
   onClose,
@@ -59,6 +77,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [otherCategory, setOtherCategory] = useState('');
   const [personName, setPersonName] = useState('');
   const [dueAt, setDueAt] = useState('');
+  const [txDate, setTxDate] = useState('');
 
   // Receipt breakdown items
   const [items, setItems] = useState<TransactionBreakdownItem[]>([]);
@@ -100,6 +119,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       setOtherCategory('');
       setPersonName('');
       setDueAt('');
+      const initialDate = (transaction as any).occurredAt || transaction.date;
+      setTxDate(initialDate ? (formatToInputDate(initialDate) || getTodayDateString()) : getTodayDateString());
       setSplitType('EQUAL');
       setSplitPeopleCount('4');
       setEqualFriendNames(['', '', '']);
@@ -112,7 +133,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           id: it.id || `item-${Math.random().toString(36).substring(2, 9)}`,
           name: it.name,
           price: Number(it.price) || 0,
-          quantity: it.quantity && Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+          quantity: it.quantity !== undefined && Number(it.quantity) > 0 ? Number(it.quantity) : 1,
         })));
         setShowBreakdown(true);
       } else {
@@ -251,16 +272,24 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       ? otherCategory.trim()
       : category;
 
+    const [tYear, tMonth, tDay] = (txDate || getTodayDateString()).split('-').map(Number);
+    const txDateObj = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+    const formattedDate = txDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const txDateIso = txDateObj.toISOString();
+
     // 1. Standard Expense or Income update
     if (mode === 'EXPENSE' || mode === 'INCOME') {
       const validItems = items
         .filter((it) => it.name.trim() || Number(it.price) > 0)
-        .map((it) => ({
-          id: it.id,
-          name: it.name.trim() || 'Item',
-          price: Number(it.price) || 0,
-          quantity: Number(it.quantity) || 1,
-        }));
+        .map((it) => {
+          const parsedQty = parseFloat(String(it.quantity));
+          return {
+            id: it.id,
+            name: it.name.trim() || 'Item',
+            price: Number(it.price) || 0,
+            quantity: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+          };
+        });
 
       if (validItems.length > 0) {
         const itemsTotal = Math.round(validItems.reduce((sum, it) => sum + (it.price * it.quantity), 0) * 100) / 100;
@@ -277,6 +306,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         name: description.trim() || (mode === 'INCOME' ? 'Income' : resolvedCategory),
         category: resolvedCategory,
         accountId: selectedAccountId || undefined,
+        date: formattedDate,
+        occurredAt: txDateIso,
         items: validItems.length > 0 ? validItems : undefined,
       };
 
@@ -298,6 +329,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         amount: parsedAmount,
         description: subtext,
         dueAt: dueAt || undefined,
+        borrowedAt: txDateIso,
         accountId: selectedAccountId || undefined,
       };
       const optimisticData: LoanItem = {
@@ -311,7 +343,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         status: 'PENDING',
         statusLabel: 'Yet to pay',
         accountId: selectedAccountId || undefined,
-        date: new Date().toISOString(),
+        date: txDateIso,
         dueDate: dueAt || undefined,
       };
 
@@ -337,6 +369,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         amount: parsedAmount,
         description: subtext,
         dueAt: dueAt || undefined,
+        lentAt: txDateIso,
         accountId: selectedAccountId || undefined,
       };
       const optimisticData: LoanItem = {
@@ -350,7 +383,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         status: 'PENDING',
         statusLabel: 'Yet to receive',
         accountId: selectedAccountId || undefined,
-        date: new Date().toISOString(),
+        date: txDateIso,
         dueDate: dueAt || undefined,
       };
 
@@ -384,6 +417,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             amount: perPersonOwed,
             description: lentTitle,
             dueAt: dueAt || undefined,
+            lentAt: txDateIso,
             accountId: selectedAccountId || undefined,
             isSplit: true,
           },
@@ -399,7 +433,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             status: 'PENDING',
             statusLabel: 'Yet to receive',
             accountId: selectedAccountId || undefined,
-            date: new Date().toISOString(),
+            date: txDateIso,
             dueDate: dueAt || undefined,
           },
         });
@@ -413,6 +447,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           description: itemTitle,
           category: resolvedCategory,
           accountId: selectedAccountId || undefined,
+          occurredAt: txDateIso,
         },
         optimisticData: {
           ...transaction,
@@ -422,6 +457,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           amount: parsedAmount,
           type: 'EXPENSE' as const,
           accountId: selectedAccountId || undefined,
+          date: formattedDate,
+          occurredAt: txDateIso,
         },
       };
 
@@ -462,6 +499,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           amount: p.amount,
           description: lentTitle,
           dueAt: dueAt || undefined,
+          lentAt: txDateIso,
           accountId: selectedAccountId || undefined,
           isSplit: true,
         },
@@ -477,7 +515,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           status: 'PENDING' as const,
           statusLabel: 'Yet to receive',
           accountId: selectedAccountId || undefined,
-          date: new Date().toISOString(),
+          date: txDateIso,
           dueDate: dueAt || undefined,
         },
       }));
@@ -490,6 +528,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           description: itemTitle,
           category: resolvedCategory,
           accountId: selectedAccountId || undefined,
+          occurredAt: txDateIso,
         },
         optimisticData: {
           ...transaction,
@@ -499,6 +538,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           amount: parsedAmount,
           type: 'EXPENSE' as const,
           accountId: selectedAccountId || undefined,
+          date: formattedDate,
+          occurredAt: txDateIso,
         },
       };
 
@@ -674,6 +715,17 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
               </div>
 
               <div className="form-group">
+                <label>Date Lent</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
                 <label>Expected Due Date (Optional)</label>
                 <input
                   type="date"
@@ -742,6 +794,17 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
               </div>
 
               <div className="form-group">
+                <label>Date Borrowed</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
                 <label>Repayment Due Date (Optional)</label>
                 <input
                   type="date"
@@ -801,6 +864,17 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
               <div className="form-group">
                 <label>Category</label>
                 <CategoryPicker value={category} onChange={setCategory} otherValue={otherCategory} onOtherChange={setOtherCategory} />
+              </div>
+
+              <div className="form-group">
+                <label>Date of Split Bill</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  required
+                />
               </div>
 
               {/* Split Type Selector */}
@@ -1173,6 +1247,18 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                 <CategoryPicker value={category} onChange={setCategory} otherValue={otherCategory} onOtherChange={setOtherCategory} />
               </div>
 
+              {/* Transaction Date */}
+              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                <label>{mode === 'INCOME' ? 'Income Date' : 'Transaction Date'}</label>
+                <input
+                  type="date"
+                  className="form-control"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                  required
+                />
+              </div>
+
               {/* Receipt Breakdown / Line Items */}
               <div className="receipt-breakdown-card">
                 <div
@@ -1267,7 +1353,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                                   <span className="receipt-label-tiny">Qty:</span>
                                   <input
                                     type="number"
-                                    min="1"
+                                    step="any"
+                                    min="0.0001"
                                     placeholder="1"
                                     className="receipt-item-qty-input"
                                     value={item.quantity ?? 1}
@@ -1297,7 +1384,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                               <div className="receipt-line-total">
                                 <span className="receipt-label-tiny">Item Total</span>
                                 <span className="receipt-total-val">
-                                  {formatRupee((Number(item.price) || 0) * (Number(item.quantity) || 1))}
+                                  {formatRupee((Number(item.price) || 0) * (Number(item.quantity) > 0 ? Number(item.quantity) : 1))}
                                 </span>
                               </div>
                             </div>
@@ -1314,7 +1401,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                           </button>
 
                           {(() => {
-                            const sum = Math.round(items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0) * 100) / 100;
+                            const sum = Math.round(items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) > 0 ? Number(it.quantity) : 1), 0) * 100) / 100;
                             const isMatch = Math.abs(sum - numericAmount) <= 0.01;
                             const diff = Math.round((numericAmount - sum) * 100) / 100;
                             return (

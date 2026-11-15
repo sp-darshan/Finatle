@@ -40,8 +40,8 @@ export class EmailService {
 
     const title = isSignUp ? 'Verify Your Email Address' : 'Reset Your Password';
     const description = isSignUp
-      ? 'Thank you for choosing Finatle! To complete your registration and activate your personal wealth dashboard, please enter the 6-digit verification code below:'
-      : 'We received a request to reset the password for your Finatle account. Enter the 6-digit verification code below to set a new password:';
+      ? 'Thank you for choosing Finatle! To complete your registration and activate your personal wealth dashboard, please enter the verification code below:'
+      : 'We received a request to reset the password for your Finatle account. Enter the verification code below to set a new password:';
 
     const html = `
 <!DOCTYPE html>
@@ -114,7 +114,7 @@ export class EmailService {
             to: [{ email: toEmail }],
             subject,
             htmlContent: html,
-            textContent: `${title}\n\nYour 6-digit verification code is: ${otp}\nValid for 10 minutes.\n\nIf you did not request this code, please ignore this email.`,
+            textContent: `${title}\n\nYour verification code is: ${otp}\nValid for 10 minutes.\n\nIf you did not request this code, please ignore this email.`,
           }),
         });
 
@@ -143,7 +143,7 @@ export class EmailService {
         to: toEmail,
         subject,
         html,
-        text: `${title}\n\nYour 6-digit verification code is: ${otp}\nValid for 10 minutes.\n\nIf you did not request this code, please ignore this email.`,
+        text: `${title}\n\nYour verification code is: ${otp}\nValid for 10 minutes.\n\nIf you did not request this code, please ignore this email.`,
       });
 
       console.log(`[EmailService] OTP email successfully delivered to ${toEmail}`);

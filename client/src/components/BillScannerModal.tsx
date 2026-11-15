@@ -369,11 +369,14 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
 
       const validItems = items
         .filter((it) => it.name.trim() || Number(it.price) > 0)
-        .map((it) => ({
-          name: it.name.trim() || 'Item',
-          price: Number(it.price) || 0,
-          quantity: Number(it.quantity) || 1,
-        }));
+        .map((it) => {
+          const parsedQty = parseFloat(String(it.quantity));
+          return {
+            name: it.name.trim() || 'Item',
+            price: Number(it.price) || 0,
+            quantity: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+          };
+        });
 
       if (validItems.length > 0) {
         const itemsTotal = Math.round(validItems.reduce((sum, it) => sum + it.price * it.quantity, 0) * 100) / 100;
@@ -406,14 +409,6 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             return;
           }
 
-          const validItems = items
-            .filter((it) => it.name.trim() || Number(it.price) > 0)
-            .map((it) => ({
-              name: it.name.trim() || 'Item',
-              price: Number(it.price) || 0,
-              quantity: Number(it.quantity) || 1,
-            }));
-
           await onConfirmBill({
             mode: 'SPLIT',
             name: merchantName.trim(),
@@ -438,14 +433,6 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             description: `${merchantName.trim()} split`,
           }));
 
-          const validItems = items
-            .filter((it) => it.name.trim() || Number(it.price) > 0)
-            .map((it) => ({
-              name: it.name.trim() || 'Item',
-              price: Number(it.price) || 0,
-              quantity: Number(it.quantity) || 1,
-            }));
-
           await onConfirmBill({
             mode: 'SPLIT',
             name: merchantName.trim(),
@@ -465,14 +452,6 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
           });
         }
       } else {
-        const validItems = items
-          .filter((it) => it.name.trim() || Number(it.price) > 0)
-          .map((it) => ({
-            name: it.name.trim() || 'Item',
-            price: Number(it.price) || 0,
-            quantity: Number(it.quantity) || 1,
-          }));
-
         await onConfirmBill({
           mode: recordMode,
           name: merchantName.trim(),
@@ -724,7 +703,8 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
                                 <span className="receipt-label-tiny">Qty:</span>
                                 <input
                                   type="number"
-                                  min="1"
+                                  step="any"
+                                  min="0.0001"
                                   placeholder="1"
                                   className="receipt-item-qty-input"
                                   value={item.quantity ?? 1}
@@ -754,7 +734,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
                               <div className="receipt-line-total">
                                 <span className="receipt-label-tiny">Item Total</span>
                                 <span className="receipt-total-val">
-                                  {formatRupee((Number(item.price) || 0) * (Number(item.quantity) || 1))}
+                                  {formatRupee((Number(item.price) || 0) * (Number(item.quantity) > 0 ? Number(item.quantity) : 1))}
                                 </span>
                               </div>
                             </div>
@@ -772,7 +752,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
 
                         {(() => {
                           const parsed = parseFloat(totalAmount) || 0;
-                          const sum = Math.round(items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) || 1), 0) * 100) / 100;
+                          const sum = Math.round(items.reduce((s, it) => s + (Number(it.price) || 0) * (Number(it.quantity) > 0 ? Number(it.quantity) : 1), 0) * 100) / 100;
                           const isMatch = Math.abs(sum - parsed) <= 0.01;
                           const diff = Math.round((parsed - sum) * 100) / 100;
                           return (
@@ -818,9 +798,9 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
                         {items.map((item, idx) => (
                           <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: '#475569', gap: '0.5rem', minWidth: 0 }}>
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }} title={item.name}>
-                              • {item.name} {item.quantity && item.quantity > 1 ? `(x${item.quantity})` : ''}
+                              • {item.name} {item.quantity !== undefined && Number(item.quantity) !== 1 && Number(item.quantity) > 0 ? `(x${item.quantity})` : ''}
                             </span>
-                            <span style={{ fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>{formatRupee((Number(item.price) || 0) * (item.quantity || 1))}</span>
+                            <span style={{ fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>{formatRupee((Number(item.price) || 0) * (Number(item.quantity) > 0 ? Number(item.quantity) : 1))}</span>
                           </div>
                         ))}
                       </div>

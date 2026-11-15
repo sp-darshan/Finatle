@@ -28,8 +28,6 @@ import {
   LuX,
   LuPlus,
   LuChevronDown,
-  LuChevronUp,
-  LuShoppingBag,
   LuTrendingUp,
   LuWallet,
   LuPencil,
@@ -174,7 +172,17 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
   const topTransactions = React.useMemo(() => transactions.slice(0, 6), [transactions]);
   const pendingLoans = React.useMemo(() => loans.slice(0, 5), [loans]);
   const [txTypeFilter, setTxTypeFilter] = useState<'ALL' | 'INCOME' | 'EXPENSE'>('ALL');
-  const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
+  const [viewingReceiptTx, setViewingReceiptTx] = useState<TransactionItem | null>(null);
+
+  useEffect(() => {
+    if (!viewingReceiptTx) return;
+    document.body.classList.add('modal-open');
+    document.documentElement.classList.add('modal-open');
+    return () => {
+      document.body.classList.remove('modal-open');
+      document.documentElement.classList.remove('modal-open');
+    };
+  }, [viewingReceiptTx]);
   const [mobileSearch, setMobileSearch] = useState('');
 
   const displayedTransactions = React.useMemo(() => {
@@ -657,16 +665,16 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                   const isIncome = t.type === 'INCOME';
                   const cleanName = t.name ? t.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : t.name;
                   const hasItems = Array.isArray(t.items) && t.items.length > 0;
-                  const isExpanded = expandedTxId === t.id;
 
                   return (
                     <div
-                      className={`transaction-card-wrapper ${isExpanded ? 'expanded' : ''}`}
+                      className="transaction-card-wrapper"
                       key={t.id}
                     >
                       <div
                         className={`transaction-row ${hasItems ? 'clickable' : ''}`}
-                        onClick={() => hasItems && setExpandedTxId(prev => prev === t.id ? null : t.id)}
+                        onClick={() => hasItems && setViewingReceiptTx(t)}
+                        title={hasItems ? 'Click to view receipt breakdown' : undefined}
                       >
                         <div className="row-left">
                           <CategoryBadge name={cleanName} category={t.category} size={36} />
@@ -674,10 +682,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                             <div className="row-title-wrap">
                               <h4>{cleanName}</h4>
                               {hasItems && (
-                                <span className="receipt-pill-badge">
-                                  <LuReceipt size={9} />
-                                  {t.items!.length} {t.items!.length === 1 ? 'item' : 'items'}
-                                </span>
+                                <span
+                                  className="receipt-dot-indicator"
+                                  title="Receipt breakdown available"
+                                />
                               )}
                             </div>
                             <p>{t.category ? `${t.category} • ` : ''}{t.date}</p>
@@ -687,11 +695,6 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                           <span className={isIncome ? 'amount-positive' : 'amount-negative'}>
                             {isIncome ? `+ ${formatRupee(t.amount)}` : `- ${formatRupee(t.amount)}`}
                           </span>
-                          {hasItems && (
-                            <span style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center' }}>
-                              {isExpanded ? <LuChevronUp size={14} /> : <LuChevronDown size={14} />}
-                            </span>
-                          )}
                           {onEditTransaction && (
                             <button
                               className="edit-pencil-btn"
@@ -706,34 +709,6 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                           )}
                         </div>
                       </div>
-
-                      {hasItems && isExpanded && (
-                        <div className="transaction-breakdown-container" style={{ margin: '0.15rem 0.35rem 0.4rem 2.8rem' }}>
-                          <div className="breakdown-header">
-                            <h5>
-                              <LuShoppingBag size={12} color="#059669" />
-                              Receipt Breakdown
-                            </h5>
-                            <span>{t.items!.length} items</span>
-                          </div>
-                          <div className="breakdown-items-list">
-                            {t.items!.map((item, idx) => (
-                              <div className="breakdown-item-row" key={item.id || idx}>
-                                <div className="breakdown-item-name" title={item.name}>
-                                  <span className="bullet">•</span>
-                                  <span className="item-name-text">{item.name}</span>
-                                  {item.quantity && item.quantity > 1 && (
-                                    <span className="breakdown-item-qty">×{item.quantity}</span>
-                                  )}
-                                </div>
-                                <span className="breakdown-item-price">
-                                  {formatRupee(item.price)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   );
                 })}
@@ -801,8 +776,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                   const compactTitle = isSplit
                     ? (item.personName || item.title || 'Group Split')
                     : isLent
-                    ? (item.personName ? `To ${item.personName}` : item.title.replace(/^You lent to /i, 'To '))
-                    : (item.personName ? `From ${item.personName}` : item.title.replace(/^You borrowed from /i, 'From '));
+                      ? (item.personName ? `To ${item.personName}` : item.title.replace(/^You lent to /i, 'To '))
+                      : (item.personName ? `From ${item.personName}` : item.title.replace(/^You borrowed from /i, 'From '));
 
                   const cleanText = (val?: string) =>
                     val ? val.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : '';
@@ -848,25 +823,24 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                         </span>
 
                         <span
-                          className={`loan-status-btn ${
-                            isSettled
-                              ? 'settled'
-                              : isPartial
+                          className={`loan-status-btn ${isSettled
+                            ? 'settled'
+                            : isPartial
                               ? 'partial'
                               : isLent || isSplit
-                              ? 'to-receive'
-                              : 'to-pay'
-                          }`}
+                                ? 'to-receive'
+                                : 'to-pay'
+                            }`}
                         >
                           {isSettled
                             ? 'Settled'
                             : isPartial
-                            ? `Part (₹${paid})`
-                            : isLent
-                            ? 'To get'
-                            : isSplit
-                            ? 'Split'
-                            : 'To pay'}
+                              ? `Part (₹${paid})`
+                              : isLent
+                                ? 'To get'
+                                : isSplit
+                                  ? 'Split'
+                                  : 'To pay'}
                         </span>
 
                         {onEditLoan && (
@@ -969,16 +943,16 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                 const isIncome = t.type === 'INCOME';
                 const cleanName = t.name ? t.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : t.name;
                 const hasItems = Array.isArray(t.items) && t.items.length > 0;
-                const isExpanded = expandedTxId === t.id;
 
                 return (
                   <div
-                    className={`transaction-card-wrapper ${isExpanded ? 'expanded' : ''}`}
+                    className="transaction-card-wrapper"
                     key={t.id}
                   >
                     <div
                       className={`transaction-row ${hasItems ? 'clickable' : ''}`}
-                      onClick={() => hasItems && setExpandedTxId(prev => prev === t.id ? null : t.id)}
+                      onClick={() => hasItems && setViewingReceiptTx(t)}
+                      title={hasItems ? 'Click to view receipt breakdown' : undefined}
                     >
                       <div className="row-left">
                         <CategoryBadge name={cleanName} category={t.category} size={36} />
@@ -986,10 +960,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                           <div className="row-title-wrap">
                             <h4>{cleanName}</h4>
                             {hasItems && (
-                              <span className="receipt-pill-badge">
-                                <LuReceipt size={9} />
-                                {t.items!.length} {t.items!.length === 1 ? 'item' : 'items'}
-                              </span>
+                              <span
+                                className="receipt-dot-indicator"
+                                title="Receipt breakdown available"
+                              />
                             )}
                           </div>
                           <p>{t.category ? `${t.category} • ` : ''}{t.date}</p>
@@ -999,11 +973,6 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                         <span className={isIncome ? 'amount-positive' : 'amount-negative'}>
                           {isIncome ? `+ ${formatRupee(t.amount)}` : `- ${formatRupee(t.amount)}`}
                         </span>
-                        {hasItems && (
-                          <span style={{ color: '#94a3b8', display: 'inline-flex', alignItems: 'center' }}>
-                            {isExpanded ? <LuChevronUp size={14} /> : <LuChevronDown size={14} />}
-                          </span>
-                        )}
                         {onEditTransaction && (
                           <button
                             className="edit-pencil-btn"
@@ -1018,34 +987,6 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                         )}
                       </div>
                     </div>
-
-                    {hasItems && isExpanded && (
-                      <div className="transaction-breakdown-container" style={{ margin: '0.15rem 0.35rem 0.4rem 2.8rem' }}>
-                        <div className="breakdown-header">
-                          <h5>
-                            <LuShoppingBag size={12} color="#059669" />
-                            Receipt Breakdown
-                          </h5>
-                          <span>{t.items!.length} items</span>
-                        </div>
-                        <div className="breakdown-items-list">
-                          {t.items!.map((item, idx) => (
-                            <div className="breakdown-item-row" key={item.id || idx}>
-                              <div className="breakdown-item-name" title={item.name}>
-                                <span className="bullet">•</span>
-                                <span className="item-name-text">{item.name}</span>
-                                {item.quantity && item.quantity > 1 && (
-                                  <span className="breakdown-item-qty">×{item.quantity}</span>
-                                )}
-                              </div>
-                              <span className="breakdown-item-price">
-                                {formatRupee(item.price)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -1259,8 +1200,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                 const compactTitle = isSplit
                   ? (item.personName || item.title || 'Group Split')
                   : isLent
-                  ? (item.personName ? `To ${item.personName}` : item.title.replace(/^You lent to /i, 'To '))
-                  : (item.personName ? `From ${item.personName}` : item.title.replace(/^You borrowed from /i, 'From '));
+                    ? (item.personName ? `To ${item.personName}` : item.title.replace(/^You lent to /i, 'To '))
+                    : (item.personName ? `From ${item.personName}` : item.title.replace(/^You borrowed from /i, 'From '));
 
                 const cleanText = (val?: string) =>
                   val ? val.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : '';
@@ -1301,25 +1242,24 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                       </span>
 
                       <span
-                        className={`loan-status-btn ${
-                          isSettled
-                            ? 'settled'
-                            : isPartial
+                        className={`loan-status-btn ${isSettled
+                          ? 'settled'
+                          : isPartial
                             ? 'partial'
                             : isLent || isSplit
-                            ? 'to-receive'
-                            : 'to-pay'
-                        }`}
+                              ? 'to-receive'
+                              : 'to-pay'
+                          }`}
                       >
                         {isSettled
                           ? 'Settled'
                           : isPartial
-                          ? `Part (₹${paid})`
-                          : isLent
-                          ? 'To get'
-                          : isSplit
-                          ? 'Split'
-                          : 'To pay'}
+                            ? `Part (₹${paid})`
+                            : isLent
+                              ? 'To get'
+                              : isSplit
+                                ? 'Split'
+                                : 'To pay'}
                       </span>
 
                       {onEditLoan && (
@@ -1403,7 +1343,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
             user={user || null}
             token={token || null}
             transactions={transactions}
-            onUpdateUser={onUpdateUser || (() => {})}
+            onUpdateUser={onUpdateUser || (() => { })}
             onLogout={onLogout}
             onDeleteAccount={onDeleteAccount || onLogout}
           />
@@ -1469,6 +1409,185 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
         </button>
 
       </nav>
+
+      {/* Overlaying Card for Receipt Breakdown */}
+      {viewingReceiptTx && (
+        <div className="modal-overlay" onClick={() => setViewingReceiptTx(null)} style={{ zIndex: 120 }}>
+          <div
+            className="modal-card receipt-breakdown-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: 440,
+              padding: '1.25rem 1.15rem',
+              borderRadius: '16px',
+              animation: 'modalScaleUp 0.15s cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+          >
+            {/* Header */}
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid var(--border-subtle, #f1f5f9)', paddingBottom: '0.85rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <div style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: '10px',
+                  background: '#ecfdf5',
+                  color: '#059669',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  border: '1px solid #a7f3d0',
+                }}>
+                  <LuReceipt size={20} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                    {viewingReceiptTx.name}
+                  </h3>
+                  <p style={{ margin: '0.15rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {viewingReceiptTx.category} • {viewingReceiptTx.date}
+                  </p>
+                </div>
+              </div>
+              <button
+                className="modal-close-btn"
+                onClick={() => setViewingReceiptTx(null)}
+                aria-label="Close"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
+                  padding: '0.35rem',
+                  color: '#64748b',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <LuX size={18} />
+              </button>
+            </div>
+
+            {/* Items List */}
+            <div style={{ marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', padding: '0 0.2rem' }}>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
+                  Itemized Breakdown ({viewingReceiptTx.items?.length || 0})
+                </span>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
+                  Amount
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '50vh', overflowY: 'auto' }}>
+                {viewingReceiptTx.items?.map((item, idx) => {
+                  const qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+                  const unitPrice = Number(item.price) || 0;
+                  const finalPrice = Math.round(unitPrice * qty * 100) / 100;
+
+                  return (
+                    <div
+                      key={item.id || idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.65rem 0.75rem',
+                        borderRadius: '10px',
+                        background: 'var(--bg-secondary, #f8fafc)',
+                        border: '1px solid var(--border-subtle, #f1f5f9)',
+                        gap: '0.75rem',
+                      }}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
+                          {item.name}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                          <span style={{ fontWeight: 600, color: '#059669', background: '#ecfdf5', padding: '0.05rem 0.35rem', borderRadius: '4px' }}>
+                            Qty: {item.quantity ?? 1}
+                          </span>
+                          <span>×</span>
+                          <span>{formatRupee(unitPrice)}</span>
+                        </div>
+                      </div>
+
+                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                        <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                          {formatRupee(finalPrice)}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Footer Total */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '0.75rem 0.85rem',
+                borderRadius: '12px',
+                background: '#f0fdf4',
+                border: '1.5px solid #bbf7d0',
+                marginBottom: '0.85rem',
+              }}
+            >
+              <span style={{ fontSize: '0.86rem', fontWeight: 700, color: '#166534' }}>
+                Total Amount
+              </span>
+              <span style={{ fontSize: '1.1rem', fontWeight: 800, color: '#15803d' }}>
+                {formatRupee(viewingReceiptTx.amount)}
+              </span>
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+              {onEditTransaction && (
+                <button
+                  type="button"
+                  className="btn-outline"
+                  style={{
+                    padding: '0.55rem 0.95rem',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    borderRadius: '8px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => {
+                    const tx = viewingReceiptTx;
+                    setViewingReceiptTx(null);
+                    onEditTransaction(tx);
+                  }}
+                >
+                  <PencilEditIcon size={13} /> Edit Breakdown
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                style={{
+                  padding: '0.55rem 1.25rem',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                }}
+                onClick={() => setViewingReceiptTx(null)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 });

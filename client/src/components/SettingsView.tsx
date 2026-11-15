@@ -182,13 +182,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setOtpSent(true);
         setOtpTimer(60); // 60s cooldown
         setSecurityMessage({
-          text: `A 6-digit verification code has been sent to your registered email (${user?.email || 'your account email'}).`,
+          text: `Verification code has been sent to your registered email (${user?.email || 'your account email'}).`,
           type: 'success',
         });
       } else {
         setOtpSent(true);
         setSecurityMessage({
-          text: `A 6-digit verification code has been sent to your registered email (${user?.email || 'your account email'}).`,
+          text: `Verification code has been sent to your registered email (${user?.email || 'your account email'}).`,
           type: 'success',
         });
       }
@@ -205,7 +205,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSecurityMessage(null);
 
     if (!otp.trim()) {
-      setSecurityMessage({ text: 'Please enter the 6-digit OTP sent to your email.', type: 'error' });
+      setSecurityMessage({ text: 'Please enter the verification code sent to your email.', type: 'error' });
       return;
     }
 
@@ -518,7 +518,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {otpSent && (
               <div className="form-group" style={{ maxWidth: '320px', marginTop: '0.25rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                  <label style={{ margin: 0, fontWeight: 700 }}>Enter 6-Digit Verification Code</label>
+                  <label style={{ margin: 0, fontWeight: 700 }}>Enter Verification Code</label>
                   <button
                     type="button"
                     onClick={handleRequestOtp}

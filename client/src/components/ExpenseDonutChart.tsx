@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { FaChartPie } from 'react-icons/fa6';
+import { LuCalendar } from 'react-icons/lu';
 import { formatRupee } from '../lib/formatters';
 import { CustomDropdown } from './CustomDropdown';
 import type { TransactionItem } from './RecentTransactions';
@@ -18,7 +19,7 @@ interface ExpenseDonutChartProps {
   defaultRange?: string;
 }
 
-export const CATEGORY_COLORS: Record<string, string> = {
+const CATEGORY_COLORS: Record<string, string> = {
   'Dining': '#10B981', // Emerald Green (160°)
   'Food & Dining': '#10B981',
   'Food': '#10B981',
@@ -47,7 +48,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
 };
 
 // High-contrast alternating opposite color wheel palette
-export const OPPOSITE_PALETTE = [
+const OPPOSITE_PALETTE = [
   '#10B981', // Emerald Green
   '#F97316', // Tangerine Orange
   '#8B5CF6', // Vivid Purple
@@ -62,7 +63,7 @@ export const OPPOSITE_PALETTE = [
   '#6366F1', // Indigo
 ];
 
-export const getCategoryColor = (name?: string, index = 0): string => {
+const getCategoryColor = (name?: string, index = 0): string => {
   if (name) {
     const trimmed = name.trim();
     if (CATEGORY_COLORS[trimmed]) {
@@ -78,6 +79,13 @@ export const getCategoryColor = (name?: string, index = 0): string => {
   return OPPOSITE_PALETTE[index % OPPOSITE_PALETTE.length];
 };
 
+const formatDateToYMD = (d: Date): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
   totalExpense = 0,
   categories = [],
@@ -85,6 +93,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
   defaultRange = 'This Month',
 }) => {
   const [timeRange, setTimeRange] = useState(defaultRange);
+  const [showCustomPicker, setShowCustomPicker] = useState(false);
 
   const now = new Date();
   const currentMonthName = now.toLocaleDateString('en-US', { month: 'short' });
@@ -93,12 +102,21 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
   const currentQ = Math.floor(now.getMonth() / 3) + 1;
   const currentYear = now.getFullYear();
 
+  const [customStartDate, setCustomStartDate] = useState(() => {
+    const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+    return formatDateToYMD(firstDay);
+  });
+  const [customEndDate, setCustomEndDate] = useState(() => {
+    return formatDateToYMD(now);
+  });
+
   const timeRangeOptions = [
     { value: 'This Month', label: `This Month (${currentMonthName})` },
     { value: 'Last Month', label: `Last Month (${lastMonthName})` },
     { value: 'This Quarter', label: `This Quarter (Q${currentQ})` },
     { value: 'This Year', label: `This Year (${currentYear})` },
     { value: 'All Time', label: 'All Time' },
+    { value: 'Specific Timeframe', label: '📅 Specific Timeframe...' },
   ];
 
   const { resolvedTotal, resolvedCategories, periodLabel } = useMemo(() => {
@@ -116,7 +134,36 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
     let end: Date | null = null;
     let label = 'Total Expenses';
 
-    if (timeRange === 'This Month') {
+    if (timeRange === 'Specific Timeframe') {
+      if (customStartDate) {
+        const [y, m, d] = customStartDate.split('-').map(Number);
+        if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
+          start = new Date(y, m - 1, d, 0, 0, 0, 0);
+        }
+      }
+      if (customEndDate) {
+        const [y, m, d] = customEndDate.split('-').map(Number);
+        if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
+          end = new Date(y, m - 1, d, 23, 59, 59, 999);
+        }
+      }
+
+      if (start && end) {
+        const fmtStart = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const fmtEnd = end.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: start.getFullYear() !== end.getFullYear() || start.getFullYear() !== currentDate.getFullYear() ? 'numeric' : undefined,
+        });
+        label = `${fmtStart} – ${fmtEnd}`;
+      } else if (start) {
+        label = `From ${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+      } else if (end) {
+        label = `Until ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+      } else {
+        label = 'Specific Timeframe';
+      }
+    } else if (timeRange === 'This Month') {
       start = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1, 0, 0, 0, 0);
       end = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0, 23, 59, 59, 999);
       label = `This Month (${currentMonthName})`;
@@ -179,7 +226,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
       resolvedCategories: computedCats,
       periodLabel: label,
     };
-  }, [transactions, timeRange, totalExpense, categories, currentMonthName, lastMonthName]);
+  }, [transactions, timeRange, customStartDate, customEndDate, totalExpense, categories, currentMonthName, lastMonthName]);
 
   const radius = 75;
   const circumference = 2 * Math.PI * radius;
@@ -204,28 +251,144 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
 
   return (
     <div className="dashboard-card expense-breakdown-card">
-      <div className="card-header">
+      <div className="card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
         <h3>Expense Breakdown</h3>
-        <CustomDropdown
-          variant="pill"
-          size="sm"
-          align="right"
-          value={timeRange}
-          onChange={setTimeRange}
-          options={timeRangeOptions}
-          aria-label="Filter expense time range"
-        />
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <button
+            type="button"
+            className={`chart-calendar-btn ${timeRange === 'Specific Timeframe' || showCustomPicker ? 'active' : ''}`}
+            onClick={() => {
+              if (timeRange === 'Specific Timeframe') {
+                setShowCustomPicker(!showCustomPicker);
+              } else {
+                setTimeRange('Specific Timeframe');
+                setShowCustomPicker(true);
+              }
+            }}
+            title="Filter by Specific Timeframe (Calendar)"
+            aria-label="Filter by Specific Timeframe (Calendar)"
+          >
+            <LuCalendar size={14} />
+            <span className="calendar-btn-label">Calendar</span>
+          </button>
+
+          <CustomDropdown
+            variant="pill"
+            size="sm"
+            align="right"
+            value={timeRange}
+            onChange={(val) => {
+              setTimeRange(val);
+              if (val === 'Specific Timeframe') {
+                setShowCustomPicker(true);
+              } else {
+                setShowCustomPicker(false);
+              }
+            }}
+            options={timeRangeOptions}
+            aria-label="Filter expense time range"
+          />
+        </div>
       </div>
+
+      {/* Specific Timeframe / Calendar Range Selector */}
+      {(timeRange === 'Specific Timeframe' || showCustomPicker) && (
+        <div className="chart-date-range-bar">
+          <div className="chart-date-inputs-row">
+            <div className="chart-date-field">
+              <span className="chart-date-label">From</span>
+              <input
+                type="date"
+                className="chart-date-input"
+                value={customStartDate}
+                max={customEndDate || undefined}
+                onChange={(e) => {
+                  setCustomStartDate(e.target.value);
+                  if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
+                }}
+              />
+            </div>
+            <span className="chart-date-arrow">→</span>
+            <div className="chart-date-field">
+              <span className="chart-date-label">To</span>
+              <input
+                type="date"
+                className="chart-date-input"
+                value={customEndDate}
+                min={customStartDate || undefined}
+                onChange={(e) => {
+                  setCustomEndDate(e.target.value);
+                  if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="chart-date-shortcuts">
+            <button
+              type="button"
+              className="chart-shortcut-btn"
+              onClick={() => {
+                const end = new Date();
+                const start = new Date();
+                start.setDate(end.getDate() - 6);
+                setCustomStartDate(formatDateToYMD(start));
+                setCustomEndDate(formatDateToYMD(end));
+                if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
+              }}
+            >
+              7D
+            </button>
+            <button
+              type="button"
+              className="chart-shortcut-btn"
+              onClick={() => {
+                const end = new Date();
+                const start = new Date();
+                start.setDate(end.getDate() - 29);
+                setCustomStartDate(formatDateToYMD(start));
+                setCustomEndDate(formatDateToYMD(end));
+                if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
+              }}
+            >
+              30D
+            </button>
+            <button
+              type="button"
+              className="chart-shortcut-btn"
+              onClick={() => {
+                const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+                setCustomStartDate(formatDateToYMD(firstDay));
+                setCustomEndDate(formatDateToYMD(now));
+                if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
+              }}
+            >
+              This Month
+            </button>
+            <button
+              type="button"
+              className="chart-shortcut-btn reset"
+              onClick={() => {
+                setTimeRange('This Month');
+                setShowCustomPicker(false);
+              }}
+              title="Reset to This Month"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+      )}
 
       {!hasData ? (
         <div className="empty-data-state">
           <div className="empty-icon purple">
             <FaChartPie size={24} />
           </div>
-          <h5>No expense records for {timeRange}</h5>
+          <h5>No expense records for {timeRange === 'Specific Timeframe' ? periodLabel : timeRange}</h5>
           <p>
-            No expense transactions were recorded in {timeRange.toLowerCase()}.
-            {timeRange !== 'All Time' ? ' Try selecting another period from the dropdown.' : ''}
+            No expense transactions were recorded in {timeRange === 'Specific Timeframe' ? 'the selected timeframe' : timeRange.toLowerCase()}.
+            {timeRange !== 'All Time' ? ' Try expanding the date range or selecting another period.' : ''}
           </p>
           {timeRange !== 'All Time' && (
             <button
@@ -238,9 +401,12 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 borderColor: 'var(--primary, #047857)',
                 cursor: 'pointer',
               }}
-              onClick={() => setTimeRange('All Time')}
+              onClick={() => {
+                setTimeRange('This Month');
+                setShowCustomPicker(false);
+              }}
             >
-              View All Time Expenses
+              Reset to This Month
             </button>
           )}
         </div>
@@ -285,7 +451,9 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
             {/* Center text */}
             <div className="donut-center-text">
               <strong>{formatRupee(resolvedTotal)}</strong>
-              <span>{periodLabel}</span>
+              <span title={periodLabel} style={{ maxWidth: 135, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>
+                {periodLabel}
+              </span>
             </div>
           </div>
 

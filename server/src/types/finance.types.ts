@@ -8,7 +8,7 @@ export interface FinancialState {
 export interface CreateTransactionItemDto {
   name: string;
   price: number | string;
-  quantity?: number;
+  quantity?: number | string;
 }
 
 export interface CreateTransactionDto {
@@ -37,6 +37,8 @@ export interface CreateLoanDto {
   paidAmount?: number | string;
   description?: string | null;
   dueAt?: string | Date | null;
+  lentAt?: string | Date | null;
+  borrowedAt?: string | Date | null;
   accountId?: string | null;
   isSplit?: boolean;
 }
@@ -47,6 +49,8 @@ export interface UpdateLoanDto {
   paidAmount?: number | string;
   description?: string | null;
   dueAt?: string | Date | null;
+  lentAt?: string | Date | null;
+  borrowedAt?: string | Date | null;
   status?: LoanStatus | 'PENDING' | 'PAID' | 'OVERDUE' | 'PARTIAL';
   kind?: 'lent' | 'borrowed';
   accountId?: string | null;

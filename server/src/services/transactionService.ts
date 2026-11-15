@@ -4,7 +4,7 @@ import { CalculationService } from './calculationService';
 import { AccountBalanceService } from './accountBalanceService';
 import { CreateTransactionDto, UpdateTransactionDto } from '../types/finance.types';
 import { BadRequestError, NotFoundError, UnauthorizedError } from '../errors/AppError';
-import { parseAmount, sanitizeString } from '../utils/parsers';
+import { parseAmount, parseQuantity, sanitizeString } from '../utils/parsers';
 import { cacheService } from './cacheService';
 import { FinanceService } from './financeService';
 
@@ -42,7 +42,7 @@ export class TransactionService {
     if (Array.isArray(dto.items) && dto.items.length > 0) {
       const validItems = dto.items.filter((it) => it && (it.name || Number(it.price) > 0));
       if (validItems.length > 0) {
-        const itemsSum = Math.round(validItems.reduce((sum, it) => sum + (parseAmount(it.price) || 0) * (Number(it.quantity) || 1), 0) * 100) / 100;
+        const itemsSum = Math.round(validItems.reduce((sum, it) => sum + (parseAmount(it.price) || 0) * (parseQuantity(it.quantity) || 1), 0) * 100) / 100;
         if (Math.abs(itemsSum - amount) > 0.01) {
           throw new BadRequestError(`Receipt breakdown items sum (₹${itemsSum.toFixed(2)}) does not tally with transaction amount (₹${amount.toFixed(2)}).`);
         }
@@ -81,7 +81,7 @@ export class TransactionService {
                     .map((it) => ({
                       name: sanitizeString(it.name) || 'Item',
                       price: new Prisma.Decimal(parseAmount(it.price) || 0),
-                      quantity: it.quantity && Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+                      quantity: new Prisma.Decimal(parseQuantity(it.quantity) || 1),
                     })),
                 }
               : undefined,
@@ -251,7 +251,7 @@ export class TransactionService {
     if (Array.isArray(dto.items) && dto.items.length > 0) {
       const validItems = dto.items.filter((it) => it && (it.name || Number(it.price) > 0));
       if (validItems.length > 0) {
-        const itemsSum = Math.round(validItems.reduce((sum, it) => sum + (parseAmount(it.price) || 0) * (Number(it.quantity) || 1), 0) * 100) / 100;
+        const itemsSum = Math.round(validItems.reduce((sum, it) => sum + (parseAmount(it.price) || 0) * (parseQuantity(it.quantity) || 1), 0) * 100) / 100;
         if (Math.abs(itemsSum - newAmount) > 0.01) {
           throw new BadRequestError(`Receipt breakdown items sum (₹${itemsSum.toFixed(2)}) does not tally with transaction amount (₹${newAmount.toFixed(2)}).`);
         }
@@ -273,7 +273,7 @@ export class TransactionService {
                 transactionId: existing.tid,
                 name: sanitizeString(it.name) || 'Item',
                 price: new Prisma.Decimal(parseAmount(it.price) || 0),
-                quantity: it.quantity && Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+                quantity: new Prisma.Decimal(parseQuantity(it.quantity) || 1),
               })),
             });
           }

@@ -504,7 +504,7 @@ export function App() {
                     id: it.id,
                     name: it.name,
                     price: Number(it.price) || 0,
-                    quantity: Number(it.quantity) || 1,
+                    quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
                   }))
                 : [],
             }));
@@ -587,12 +587,13 @@ export function App() {
                 amount,
                 paidAmount: paid,
                 accountId: l.accountId || defaultAcc,
-                date: l.lentAt,
+                date: l.lentAt || l.createdAt,
                 dueDate: l.dueAt,
                 status: l.status,
                 statusLabel: l.status === 'PAID' ? 'Settled' : l.status === 'PARTIAL' ? `Part (₹${paid})` : 'Yet to receive',
                 isSplit: Boolean(l.isSplit),
-              });
+                createdAt: l.createdAt,
+              } as any);
             });
         }
         if (data.moneyBorrowed && Array.isArray(data.moneyBorrowed)) {
@@ -618,13 +619,25 @@ export function App() {
                 amount,
                 paidAmount: paid,
                 accountId: b.accountId || defaultAcc,
-                date: b.borrowedAt,
+                date: b.borrowedAt || b.createdAt,
                 dueDate: b.dueAt,
                 status: b.status,
                 statusLabel: b.status === 'PAID' ? 'Settled' : b.status === 'PARTIAL' ? `Part (₹${paid})` : 'Yet to pay',
-              });
+                createdAt: b.createdAt,
+              } as any);
             });
         }
+
+        // Sort mappedLoans by most recent date so recent loans are never pushed to the bottom
+        mappedLoans.sort((a, b) => {
+          const timeA = new Date(a.date || (a as any).createdAt || 0).getTime();
+          const timeB = new Date(b.date || (b as any).createdAt || 0).getTime();
+          if (timeB !== timeA) return timeB - timeA;
+          const createdA = new Date((a as any).createdAt || 0).getTime();
+          const createdB = new Date((b as any).createdAt || 0).getTime();
+          return createdB - createdA;
+        });
+
         if (refreshLoans) {
           setLoans((prev) => {
             const prevMap = new Map(prev.map((l) => [l.id, l]));
@@ -648,6 +661,17 @@ export function App() {
                 };
               }),
             ];
+
+            // Ensure chronological ordering (most recent first) across both lent and borrowed
+            merged.sort((a, b) => {
+              const timeA = new Date(a.date || (a as any).createdAt || 0).getTime();
+              const timeB = new Date(b.date || (b as any).createdAt || 0).getTime();
+              if (timeB !== timeA) return timeB - timeA;
+              const createdA = new Date((a as any).createdAt || 0).getTime();
+              const createdB = new Date((b as any).createdAt || 0).getTime();
+              return createdB - createdA;
+            });
+
             localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(merged));
             return merged;
           });
@@ -1178,6 +1202,11 @@ export function App() {
       recentlyAddedTxIdsRef.current.add(optWithAccount.id);
       setTransactions((prev) => {
         const updated = [optWithAccount, ...prev];
+        updated.sort((a, b) => {
+          const timeA = new Date((a as any).occurredAt || a.date || 0).getTime();
+          const timeB = new Date((b as any).occurredAt || b.date || 0).getTime();
+          return timeB - timeA;
+        });
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1221,7 +1250,7 @@ export function App() {
                   id: it.id,
                   name: it.name,
                   price: Number(it.price) || 0,
-                  quantity: Number(it.quantity) || 1,
+                  quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
                 })) : []);
 
                 const realItem: TransactionItem = {
@@ -1250,6 +1279,7 @@ export function App() {
                       category: realItem.category,
                       accountId: realItem.accountId,
                       items: realItem.items,
+                      occurredAt: (realItem as any).occurredAt || undefined,
                     }),
                   }).catch(() => {});
                 }
@@ -1280,6 +1310,14 @@ export function App() {
       recentlyAddedLoanIdsRef.current.add(optimisticData.id);
       setLoans((prev) => {
         const updated = [optimisticData as LoanItem, ...prev];
+        updated.sort((a, b) => {
+          const timeA = new Date(a.date || (a as any).createdAt || 0).getTime();
+          const timeB = new Date(b.date || (b as any).createdAt || 0).getTime();
+          if (timeB !== timeA) return timeB - timeA;
+          const createdA = new Date((a as any).createdAt || 0).getTime();
+          const createdB = new Date((b as any).createdAt || 0).getTime();
+          return createdB - createdA;
+        });
         localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1421,6 +1459,11 @@ export function App() {
           }
           return t;
         });
+        updated.sort((a, b) => {
+          const timeA = new Date((a as any).occurredAt || a.date || 0).getTime();
+          const timeB = new Date((b as any).occurredAt || b.date || 0).getTime();
+          return timeB - timeA;
+        });
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1463,6 +1506,7 @@ export function App() {
             category: updatedData.category,
             accountId: updatedData.accountId,
             items: updatedData.items,
+            occurredAt: (updatedData as any).occurredAt || undefined,
           }),
         })
           .then(async (res) => {
@@ -1482,7 +1526,7 @@ export function App() {
                     id: it.id,
                     name: it.name,
                     price: Number(it.price) || 0,
-                    quantity: Number(it.quantity) || 1,
+                    quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
                   }))
                 : (updatedData.items || []);
 
@@ -1752,6 +1796,14 @@ export function App() {
       };
       setLoans((prev) => {
         const updated = prev.map((l) => (l.id === action.originalId ? updatedData : l));
+        updated.sort((a, b) => {
+          const timeA = new Date(a.date || (a as any).createdAt || 0).getTime();
+          const timeB = new Date(b.date || (b as any).createdAt || 0).getTime();
+          if (timeB !== timeA) return timeB - timeA;
+          const createdA = new Date((a as any).createdAt || 0).getTime();
+          const createdB = new Date((b as any).createdAt || 0).getTime();
+          return createdB - createdA;
+        });
         localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1778,7 +1830,7 @@ export function App() {
         });
 
         if (currentTargetAccId) {
-          const delta = Number(optTx.amount);
+          const delta = optTx.type === 'EXPENSE' ? -Number(optTx.amount) : Number(optTx.amount);
           setAccounts((prev) => {
             const updated = prev.map((a) => (a.aid === currentTargetAccId || a.id === currentTargetAccId) ? { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) + delta } : a);
             localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(updated));
@@ -1821,6 +1873,14 @@ export function App() {
               };
               setLoans((prev) => {
                 const updated = prev.map((l) => (l.id === action.originalId || l.id === realId ? finalLoan : l));
+                updated.sort((a, b) => {
+                  const timeA = new Date(a.date || (a as any).createdAt || 0).getTime();
+                  const timeB = new Date(b.date || (b as any).createdAt || 0).getTime();
+                  if (timeB !== timeA) return timeB - timeA;
+                  const createdA = new Date((a as any).createdAt || 0).getTime();
+                  const createdB = new Date((b as any).createdAt || 0).getTime();
+                  return createdB - createdA;
+                });
                 localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1833,15 +1893,16 @@ export function App() {
               recentlyAddedTxIdsRef.current.add(realTxId);
               const optId = currentOptTx?.id;
 
+              const isBorrowed = updatedData.kind === 'borrowed' || serverTx.type === 'EXPENSE';
               const realItem: TransactionItem = {
                 id: realTxId,
                 name: serverTx.description || updatedData.personName,
-                category: serverTx.category || 'Other (Paid Back)',
+                category: serverTx.category || (isBorrowed ? 'Other' : 'Other (Paid Back)'),
                 date: serverTx.occurredAt
                   ? new Date(serverTx.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                   : (currentOptTx?.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })),
                 amount: Number(serverTx.amount ?? (currentOptTx?.amount || 0)),
-                type: serverTx.type || 'INCOME',
+                type: serverTx.type || (isBorrowed ? 'EXPENSE' : 'INCOME'),
                 accountId: serverTx.accountId || currentTargetAccId || fallbackAccId,
               };
 
@@ -1959,6 +2020,40 @@ export function App() {
           return updated;
         });
       }
+    } else if (targetLoan && targetLoan.kind === 'borrowed' && nextStatus === 'PAID') {
+      tempTxId = `temp-paid-back-${Date.now()}`;
+      settledAmount = (targetLoan.amount - (targetLoan.paidAmount || 0)) > 0
+        ? (targetLoan.amount - (targetLoan.paidAmount || 0))
+        : targetLoan.amount;
+      targetAccId = targetLoan.accountId || (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
+
+      const optTx: TransactionItem = {
+        id: tempTxId,
+        name: targetLoan.personName,
+        category: 'Other',
+        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        amount: settledAmount,
+        type: 'EXPENSE',
+        accountId: targetAccId,
+      };
+
+      recentlyAddedTxIdsRef.current.add(tempTxId);
+      setTransactions((prev) => {
+        const updated = [optTx, ...prev];
+        localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+        return updated;
+      });
+
+      if (targetAccId) {
+        setAccounts((prev) => {
+          const updated = prev.map((a) => (a.aid === targetAccId || a.id === targetAccId)
+            ? { ...a, balance: Math.max(0, Number(a.balance ?? a.initialBalance ?? 0) - settledAmount) }
+            : a
+          );
+          localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(updated));
+          return updated;
+        });
+      }
     }
 
     setLoans((prev) => {
@@ -1993,15 +2088,16 @@ export function App() {
         if (resData.transaction) {
           const realTxId = resData.transaction.tid || resData.transaction.id;
           recentlyAddedTxIdsRef.current.add(realTxId);
+          const isBorrowed = targetLoan?.kind === 'borrowed' || resData.transaction.type === 'EXPENSE';
           const realItem: TransactionItem = {
             id: realTxId,
             name: resData.transaction.description || (targetLoan?.personName || 'Settlement'),
-            category: resData.transaction.category || 'Other (Paid Back)',
+            category: resData.transaction.category || (isBorrowed ? 'Other' : 'Other (Paid Back)'),
             date: resData.transaction.occurredAt
               ? new Date(resData.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
               : new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
             amount: Number(resData.transaction.amount),
-            type: resData.transaction.type || 'INCOME',
+            type: resData.transaction.type || (isBorrowed ? 'EXPENSE' : 'INCOME'),
             accountId: resData.transaction.accountId || targetAccId,
           };
           setTransactions((prev) => {
@@ -2510,9 +2606,12 @@ export function App() {
   }, [accountTransactions, accountLoans, selectedAccountId, accounts, transactions, loans]);
 
   const canSettleLoan = useCallback(
-    (loan: LoanItem) =>
-      !(loan.kind === 'lent' && loan.status === 'PAID' && availableBalance < loan.amount) &&
-      !(loan.kind === 'borrowed' && loan.status !== 'PAID' && availableBalance <= 0),
+    (loan: LoanItem) => {
+      const remaining = Math.max(0, loan.amount - (loan.paidAmount || 0)) || loan.amount;
+      if (loan.kind === 'lent' && loan.status === 'PAID' && availableBalance < loan.amount) return false;
+      if (loan.kind === 'borrowed' && loan.status !== 'PAID' && availableBalance < remaining) return false;
+      return true;
+    },
     [availableBalance]
   );
 

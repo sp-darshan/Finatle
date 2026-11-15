@@ -1016,6 +1016,131 @@ button.select-pill {
   padding: 0.4rem 0.75rem;
 }
 
+/* Specific Timeframe / Calendar Range Selector for Charts */
+.chart-calendar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--border-color, #e2e8f0);
+  background: #f8fafc;
+  color: var(--text-secondary, #64748b);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast, 0.2s ease);
+  user-select: none;
+}
+
+.chart-calendar-btn:hover {
+  background: #ffffff;
+  border-color: var(--primary, #059669);
+  color: var(--primary-dark, #047857);
+}
+
+.chart-calendar-btn.active {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #047857;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.15);
+}
+
+.chart-date-range-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.55rem 0.75rem;
+  margin-bottom: 0.85rem;
+  background: var(--bg-secondary, #f8fafc);
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  border-radius: 10px;
+  animation: fadeIn 0.15s ease-in-out;
+}
+
+.chart-date-inputs-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.chart-date-field {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.chart-date-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.chart-date-input {
+  border: 1px solid var(--border-color, #cbd5e1);
+  background: #ffffff;
+  color: var(--text-primary, #0f172a);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.25rem 0.45rem;
+  border-radius: 6px;
+  outline: none;
+  font-family: inherit;
+  transition: border-color 0.15s ease;
+}
+
+.chart-date-input:focus {
+  border-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+.chart-date-arrow {
+  color: #94a3b8;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.chart-date-shortcuts {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.chart-shortcut-btn {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.2rem 0.5rem;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chart-shortcut-btn:hover {
+  border-color: #10b981;
+  color: #047857;
+  background: #f0fdf4;
+}
+
+.chart-shortcut-btn.reset {
+  color: #ef4444;
+  border-color: #fca5a5;
+  background: #ffffff;
+}
+
+.chart-shortcut-btn.reset:hover {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+
 /* Donut Chart Component */
 .donut-container {
   display: flex;
@@ -1569,6 +1694,27 @@ button.select-pill {
   align-items: center;
   gap: 0.35rem;
   min-width: 0;
+  max-width: 100%;
+}
+
+.row-title-wrap h4 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.receipt-dot-indicator {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.25);
+  flex-shrink: 0;
+  display: inline-block;
+  margin-left: 0.15rem;
+  vertical-align: middle;
 }
 
 .receipt-pill-badge {
@@ -1689,13 +1835,33 @@ button.select-pill {
   flex-shrink: 0;
 }
 
+.breakdown-item-pricing {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.breakdown-item-calc {
+  font-size: 0.74rem;
+  color: #64748b;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .breakdown-item-calc {
+    display: none;
+  }
+}
+
 .breakdown-item-price {
   font-weight: 700;
   color: #0f172a;
   flex-shrink: 0;
   white-space: nowrap;
   text-align: right;
-  margin-left: auto;
 }
 
 .loan-status-btn {

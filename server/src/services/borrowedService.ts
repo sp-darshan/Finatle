@@ -22,7 +22,7 @@ export class BorrowedService {
   static async createBorrowed(userId: string | undefined, dto: CreateLoanDto) {
     if (!userId) throw new UnauthorizedError();
 
-    const { personName, description, dueAt, paidAmount } = dto;
+    const { personName, description, dueAt, paidAmount, borrowedAt } = dto;
     const amount = parseAmount(dto.amount);
     const sanitizedPerson = sanitizeString(personName);
 
@@ -39,6 +39,14 @@ export class BorrowedService {
     const cappedPaid = Math.min(amount, numericPaid);
     const loanImpact = amount - cappedPaid;
 
+    let finalBorrowedAt: Date | undefined = undefined;
+    if (borrowedAt) {
+      const parsedBorrowedAt = new Date(borrowedAt);
+      if (!isNaN(parsedBorrowedAt.getTime())) {
+        finalBorrowedAt = parsedBorrowedAt;
+      }
+    }
+
     const data = {
       uid: userId,
       accountId: targetAccount.aid,
@@ -47,6 +55,7 @@ export class BorrowedService {
       paidAmount: new Prisma.Decimal(numericPaid),
       description: sanitizeString(description),
       dueAt: dueAt ? new Date(dueAt) : null,
+      ...(finalBorrowedAt ? { borrowedAt: finalBorrowedAt } : {}),
       status: status as any,
     };
 
@@ -115,11 +124,30 @@ export class BorrowedService {
           },
         });
 
+        // Create an accompanying settled expense record when marked PAID
+        let settledTransaction = null;
+        if (newStatus === 'PAID' && borrowed.status !== 'PAID') {
+          const settledAmount = newPaid > 0 ? newPaid : (repaymentChange !== 0 ? Math.abs(repaymentChange) : totalAmount);
+          if (settledAmount > 0) {
+            settledTransaction = await tx.transaction.create({
+              data: {
+                uid: userId,
+                accountId: targetAccount.aid,
+                type: 'EXPENSE',
+                amount: new Prisma.Decimal(settledAmount),
+                category: 'Other',
+                description: borrowed.personName,
+                occurredAt: new Date(),
+              },
+            });
+          }
+        }
+
         const account = await AccountBalanceService.adjustBalance(tx, targetAccount.aid, repaymentChange);
         return {
           loan: { ...updatedLoan, id: updatedLoan.bid, bid: updatedLoan.bid, accountId: targetAccount.aid },
           account,
-          transaction: null,
+          transaction: settledTransaction,
         };
       },
       { maxWait: 15000, timeout: 30000 }
@@ -135,7 +163,7 @@ export class BorrowedService {
    * Update full details of a Money Borrowed record
    */
   static async updateBorrowed(userId: string, borrowed: any, dto: UpdateLoanDto) {
-    const { personName, amount, description, dueAt, status, paidAmount, accountId } = dto;
+    const { personName, amount, description, dueAt, status, paidAmount, accountId, borrowedAt } = dto;
 
     const targetAccount = await AccountBalanceService.resolveAccount(userId, accountId !== undefined ? accountId : borrowed.accountId);
     const newAmount = amount !== undefined && !isNaN(Number(amount)) && Number(amount) > 0
@@ -159,6 +187,7 @@ export class BorrowedService {
     const newPersonName = personName ? sanitizeString(personName) || borrowed.personName : borrowed.personName;
     const newDescription = description !== undefined ? sanitizeString(description) : borrowed.description;
     const newDueAt = dueAt !== undefined ? (dueAt ? new Date(dueAt) : null) : borrowed.dueAt;
+    const newBorrowedAt = borrowedAt !== undefined ? (borrowedAt && !isNaN(new Date(borrowedAt).getTime()) ? new Date(borrowedAt) : borrowed.borrowedAt) : borrowed.borrowedAt;
 
     const oldEffect = Number(borrowed.amount) - oldPaid;
     const newEffect = newAmount - newPaid;
@@ -178,16 +207,36 @@ export class BorrowedService {
             paidAmount: new Prisma.Decimal(newPaid),
             description: newDescription,
             dueAt: newDueAt,
+            borrowedAt: newBorrowedAt,
             status: newStatus as any,
             accountId: targetAccount.aid,
           },
         });
 
+        // Create an accompanying settled expense record when marked PAID
+        let settledTransaction = null;
+        if (newStatus === 'PAID' && borrowed.status !== 'PAID') {
+          const settledAmount = newPaid > 0 ? newPaid : (balanceDelta !== 0 ? Math.abs(balanceDelta) : newAmount);
+          if (settledAmount > 0) {
+            settledTransaction = await tx.transaction.create({
+              data: {
+                uid: userId,
+                accountId: targetAccount.aid,
+                type: 'EXPENSE',
+                amount: new Prisma.Decimal(settledAmount),
+                category: 'Other',
+                description: newPersonName,
+                occurredAt: new Date(),
+              },
+            });
+          }
+        }
+
         const account = await AccountBalanceService.adjustBalance(tx, targetAccount.aid, balanceDelta);
         return {
           loan: { ...updatedLoan, id: updatedLoan.bid, bid: updatedLoan.bid, accountId: targetAccount.aid },
           account,
-          transaction: null,
+          transaction: settledTransaction,
         };
       },
       { maxWait: 15000, timeout: 30000 }

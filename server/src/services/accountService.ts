@@ -50,7 +50,7 @@ export class AccountService {
       }),
       prisma.moneyBorrowed.findMany({
         where: { uid: userId },
-        select: { accountId: true, amount: true, paidAmount: true, status: true },
+        select: { accountId: true, amount: true, paidAmount: true, status: true, personName: true },
       }),
     ]);
 
@@ -86,6 +86,11 @@ export class AccountService {
           .filter((t: any) => t.category && t.category.toLowerCase().includes('paid back'))
           .map((t: any) => (t.description || '').trim().toLowerCase())
       );
+      const paidBackBorrowedNames = new Set(
+        accTxs
+          .filter((t: any) => t.type === 'EXPENSE' && (t.category === 'Other' || (t.category && t.category.toLowerCase().includes('paid back'))))
+          .map((t: any) => (t.description || '').trim().toLowerCase())
+      );
 
       const lentOutstanding = accLent
         .filter((l: any) => !l.isSplit)
@@ -98,10 +103,15 @@ export class AccountService {
           }
           return sum + Math.max(0, amt - paid);
         }, 0);
-      const borrowedOutstanding = accBorrowed.reduce(
-        (sum, b) => sum + Math.max(0, Number(b.amount) - Number(b.paidAmount || (b.status === 'PAID' ? b.amount : 0))),
-        0
-      );
+      const borrowedOutstanding = accBorrowed.reduce((sum, b) => {
+        const amt = Number(b.amount);
+        const paid = Number(b.paidAmount || (b.status === 'PAID' ? amt : 0));
+        const personKey = (b.personName || '').trim().toLowerCase();
+        if (b.status === 'PAID' && personKey && paidBackBorrowedNames.has(personKey)) {
+          return sum + amt;
+        }
+        return sum + Math.max(0, amt - paid);
+      }, 0);
 
       const realTimeBalance = Number(acc.initialBalance || 0) + txNet - lentOutstanding + borrowedOutstanding;
 

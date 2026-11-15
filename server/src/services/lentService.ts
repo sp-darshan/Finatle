@@ -23,7 +23,7 @@ export class LentService {
   static async createLent(userId: string | undefined, dto: CreateLoanDto) {
     if (!userId) throw new UnauthorizedError();
 
-    const { personName, description, dueAt, paidAmount } = dto;
+    const { personName, description, dueAt, paidAmount, lentAt } = dto;
     const amount = parseAmount(dto.amount);
     const sanitizedPerson = sanitizeString(personName);
 
@@ -48,6 +48,14 @@ export class LentService {
       await AccountBalanceService.validateBalanceMutation(userId, targetAccount.aid, loanImpact, netSavingsImpact);
     }
 
+    let finalLentAt: Date | undefined = undefined;
+    if (lentAt) {
+      const parsedLentAt = new Date(lentAt);
+      if (!isNaN(parsedLentAt.getTime())) {
+        finalLentAt = parsedLentAt;
+      }
+    }
+
     const data = {
       uid: userId,
       accountId: targetAccount.aid,
@@ -56,6 +64,7 @@ export class LentService {
       paidAmount: new Prisma.Decimal(numericPaid),
       description: sanitizeString(description),
       dueAt: dueAt ? new Date(dueAt) : null,
+      ...(finalLentAt ? { lentAt: finalLentAt } : {}),
       status: status as any,
       isSplit,
     };
@@ -161,7 +170,7 @@ export class LentService {
    * Update full details of a Money Lent record
    */
   static async updateLent(userId: string, lent: any, dto: UpdateLoanDto) {
-    const { personName, amount, description, dueAt, status, paidAmount, accountId } = dto;
+    const { personName, amount, description, dueAt, status, paidAmount, accountId, lentAt } = dto;
 
     const targetAccount = await AccountBalanceService.resolveAccount(userId, accountId !== undefined ? accountId : lent.accountId);
     const newAmount = amount !== undefined && !isNaN(Number(amount)) && Number(amount) > 0
@@ -185,6 +194,7 @@ export class LentService {
     const newPersonName = personName ? sanitizeString(personName) || lent.personName : lent.personName;
     const newDescription = description !== undefined ? sanitizeString(description) : lent.description;
     const newDueAt = dueAt !== undefined ? (dueAt ? new Date(dueAt) : null) : lent.dueAt;
+    const newLentAt = lentAt !== undefined ? (lentAt && !isNaN(new Date(lentAt).getTime()) ? new Date(lentAt) : lent.lentAt) : lent.lentAt;
 
     const oldEffect = oldPaid - Number(lent.amount);
     const newEffect = newPaid - newAmount;
@@ -204,6 +214,7 @@ export class LentService {
             paidAmount: new Prisma.Decimal(newPaid),
             description: newDescription,
             dueAt: newDueAt,
+            lentAt: newLentAt,
             status: newStatus as any,
             accountId: targetAccount.aid,
           },

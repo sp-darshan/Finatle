@@ -13,6 +13,14 @@ interface CustomPersonEntry {
   amount: string;
 }
 
+const getTodayDateString = () => {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 interface AddRecordModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -39,6 +47,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
   const [otherCategory, setOtherCategory] = useState('');
   const [personName, setPersonName] = useState('');
   const [dueAt, setDueAt] = useState('');
+  const [recordDate, setRecordDate] = useState<string>(getTodayDateString);
   
   const isSpecificAccount = Boolean(selectedAccountId && selectedAccountId !== 'ALL');
   const [modalAccountId, setModalAccountId] = useState<string>(() => {
@@ -81,6 +90,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
       setOtherCategory('');
       setPersonName('');
       setDueAt('');
+      setRecordDate(getTodayDateString());
       setSplitPeopleCount('4');
       setEqualFriendNames(['', '', '']);
       if (isSpecificAccount) {
@@ -172,6 +182,11 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
     const selectedCategory = category === 'Other' ? otherCategory.trim() || 'Other' : category;
     const effectiveAccountId = isSpecificAccount ? (selectedAccountId as string) : modalAccountId;
 
+    const [rYear, rMonth, rDay] = (recordDate || getTodayDateString()).split('-').map(Number);
+    const localDateObj = new Date(rYear, rMonth - 1, rDay, 12, 0, 0);
+    const dateIso = localDateObj.toISOString();
+    const formattedDisplayDate = localDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
     if (kind === 'expense' || kind === 'income') {
       const apiPayload = {
         type: kind === 'income' ? 'INCOME' : 'EXPENSE',
@@ -179,13 +194,14 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         description: title.trim() || (kind === 'income' ? 'Income' : selectedCategory),
         category: selectedCategory,
         accountId: effectiveAccountId || undefined,
+        occurredAt: dateIso,
       };
 
       const optimisticData = {
         id: `temp-t-${Date.now()}`,
         name: title.trim() || (kind === 'income' ? 'Income' : selectedCategory),
         category: selectedCategory,
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        date: formattedDisplayDate,
         amount: numericAmount,
         type: (kind === 'income' ? 'INCOME' : 'EXPENSE') as 'INCOME' | 'EXPENSE',
         accountId: effectiveAccountId || undefined,
@@ -205,6 +221,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         description: title.trim() || undefined,
         dueAt: dueAt || undefined,
         accountId: effectiveAccountId || undefined,
+        ...(kind === 'lent' ? { lentAt: dateIso } : { borrowedAt: dateIso }),
       };
 
       const optimisticData = {
@@ -218,7 +235,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         status: 'PENDING' as const,
         statusLabel: kind === 'lent' ? 'Yet to receive' : 'Yet to pay',
         accountId: effectiveAccountId || undefined,
-        date: new Date().toISOString(),
+        date: dateIso,
         dueDate: dueAt || undefined,
       };
 
@@ -244,6 +261,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               amount: equalPerPerson,
               description: lentTitle,
               dueAt: dueAt || undefined,
+              lentAt: dateIso,
               accountId: effectiveAccountId || undefined,
               isSplit: true,
             },
@@ -259,7 +277,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               status: 'PENDING' as const,
               statusLabel: 'Yet to receive',
               accountId: effectiveAccountId || undefined,
-              date: new Date().toISOString(),
+              date: dateIso,
               dueDate: dueAt || undefined,
             },
           });
@@ -273,12 +291,13 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             description: itemTitle,
             category: selectedCategory,
             accountId: effectiveAccountId || undefined,
+            occurredAt: dateIso,
           },
           optimisticData: {
             id: `temp-t-${Date.now()}`,
             name: itemTitle,
             category: selectedCategory,
-            date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: formattedDisplayDate,
             amount: numericAmount,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
@@ -323,6 +342,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               amount: p.amount,
               description: lentTitle,
               dueAt: dueAt || undefined,
+              lentAt: dateIso,
               accountId: effectiveAccountId || undefined,
               isSplit: true,
             },
@@ -338,7 +358,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               status: 'PENDING' as const,
               statusLabel: 'Yet to receive',
               accountId: effectiveAccountId || undefined,
-              date: new Date().toISOString(),
+              date: dateIso,
               dueDate: dueAt || undefined,
             },
           };
@@ -352,12 +372,13 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             description: itemTitle,
             category: selectedCategory,
             accountId: effectiveAccountId || undefined,
+            occurredAt: dateIso,
           },
           optimisticData: {
             id: `temp-t-${Date.now()}`,
             name: itemTitle,
             category: selectedCategory,
-            date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: formattedDisplayDate,
             amount: numericAmount,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
@@ -504,6 +525,20 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             </div>
           )}
 
+          {/* Date of Transaction / Income */}
+          {(kind === 'expense' || kind === 'income') && (
+            <div className="form-group">
+              <label>{kind === 'income' ? 'Income Date' : 'Transaction Date'}</label>
+              <input
+                type="date"
+                className="form-control"
+                value={recordDate}
+                onChange={(e) => setRecordDate(e.target.value)}
+                required
+              />
+            </div>
+          )}
+
           {/* Person Name for Lent / Borrowed */}
           {(kind === 'lent' || kind === 'borrowed') && (
             <div className="form-group">
@@ -514,6 +549,20 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 className="form-control"
                 value={personName}
                 onChange={(e) => setPersonName(e.target.value)}
+                required
+              />
+            </div>
+          )}
+
+          {/* Loan Date for Lent / Borrowed */}
+          {(kind === 'lent' || kind === 'borrowed') && (
+            <div className="form-group">
+              <label>{kind === 'lent' ? 'Date Lent' : 'Date Borrowed'}</label>
+              <input
+                type="date"
+                className="form-control"
+                value={recordDate}
+                onChange={(e) => setRecordDate(e.target.value)}
                 required
               />
             </div>
@@ -577,6 +626,21 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 >
                   <LuPenLine size={14} style={{ display: 'inline', marginRight: '0.35rem' }} /> Custom Split
                 </button>
+              </div>
+
+              {/* Split Bill Date */}
+              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#065f46' }}>
+                  Date of Split Bill
+                </label>
+                <input
+                  type="date"
+                  className="form-control"
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem', margin: 0 }}
+                  value={recordDate}
+                  onChange={(e) => setRecordDate(e.target.value)}
+                  required
+                />
               </div>
 
               {/* Split Due Date */}

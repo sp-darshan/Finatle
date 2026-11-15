@@ -61,7 +61,7 @@ export class OtpService {
 
     return {
       success: true,
-      message: `A 6-digit verification code has been sent to ${normalizedEmail}.`,
+      message: `Verification code has been sent to ${normalizedEmail}.`,
       email: normalizedEmail,
       expiresInMinutes: 10,
     };
@@ -85,7 +85,7 @@ export class OtpService {
     }
 
     if (record.otp.trim() !== String(otp).trim()) {
-      throw new BadRequestError('The 6-digit verification code you entered is incorrect.');
+      throw new BadRequestError('The verification code you entered is incorrect.');
     }
 
     if (consume) {
@@ -120,7 +120,7 @@ export class OtpService {
 
     return {
       success: true,
-      message: `A 6-digit OTP verification code has been sent to ${userEmail}.`,
+      message: `Verification code has been sent to ${userEmail}.`,
       email: userEmail,
       expiresInMinutes: 10,
     };
@@ -137,7 +137,7 @@ export class OtpService {
     const { otp, newPassword } = dto;
 
     if (!otp || !newPassword) {
-      throw new BadRequestError('Both the 6-digit OTP code and new password are required.');
+      throw new BadRequestError('Both the verification code and new password are required.');
     }
 
     if (newPassword.length < 6) {
@@ -155,7 +155,7 @@ export class OtpService {
     }
 
     if (record.otp.trim() !== String(otp).trim()) {
-      throw new BadRequestError('The 6-digit verification code you entered is incorrect.', 'Invalid OTP');
+      throw new BadRequestError('The verification code you entered is incorrect.', 'Invalid OTP');
     }
 
     const hashedPassword = await hashPassword(newPassword);

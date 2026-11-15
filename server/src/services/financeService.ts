@@ -79,7 +79,17 @@ export class FinanceService {
     const result = {
       account: { balance: totalBalance },
       accounts: mappedAccounts,
-      transactions: transactions.map((t) => ({ ...t, description: cleanText(t.description) })),
+      transactions: transactions.map((t) => ({
+        ...t,
+        description: cleanText(t.description),
+        items: Array.isArray(t.items)
+          ? t.items.map((it) => ({
+              ...it,
+              price: Number(it.price) || 0,
+              quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+            }))
+          : [],
+      })),
       moneyLent: moneyLent.map((l) => ({ ...l, description: cleanText(l.description) })),
       moneyBorrowed: moneyBorrowed.map((b) => ({ ...b, description: cleanText(b.description) })),
       budgets: budgets.map((b) => ({

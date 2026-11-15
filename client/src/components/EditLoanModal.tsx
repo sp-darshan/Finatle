@@ -26,6 +26,16 @@ interface EditLoanModalProps {
   }) => void | Promise<void>;
 }
 
+const formatIsoToInputDate = (d?: string | Date | null) => {
+  if (!d) return '';
+  const dateObj = new Date(d);
+  if (isNaN(dateObj.getTime())) return '';
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const day = String(dateObj.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const EditLoanModal: React.FC<EditLoanModalProps> = ({
   isOpen,
   onClose,
@@ -41,6 +51,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
   const [paidAmount, setPaidAmount] = useState('0');
   const [description, setDescription] = useState('');
   const [dueAt, setDueAt] = useState('');
+  const [loanDate, setLoanDate] = useState('');
   const [status, setStatus] = useState<'PENDING' | 'PAID' | 'PARTIAL'>('PENDING');
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const deleteTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -70,6 +81,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
       setPaidAmount(String(loan.paidAmount !== undefined ? loan.paidAmount : (loan.status === 'PAID' ? loan.amount : 0)));
       setDescription(loan.subtext === 'Personal loan' ? '' : (loan.subtext || ''));
       setDueAt(loan.dueDate ? new Date(loan.dueDate).toISOString().split('T')[0] : '');
+      setLoanDate(loan.date ? (formatIsoToInputDate(loan.date) || formatIsoToInputDate(new Date())) : formatIsoToInputDate(new Date()));
       setStatus(loan.status as any || 'PENDING');
       setError('');
       setIsConfirmingDelete(false);
@@ -117,6 +129,10 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
 
     const effectiveAccId = selectedAccountId || (activeAccountId && activeAccountId !== 'ALL' ? activeAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid || undefined;
 
+    const [lYear, lMonth, lDay] = (loanDate || new Date().toISOString().split('T')[0]).split('-').map(Number);
+    const loanDateObj = new Date(lYear, lMonth - 1, lDay, 12, 0, 0);
+    const loanDateIso = loanDateObj.toISOString();
+
     const apiPayload = {
       kind,
       personName: personName.trim(),
@@ -124,6 +140,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
       paidAmount: numericPaid,
       description: description.trim(),
       dueAt: dueAt || undefined,
+      ...(kind === 'lent' ? { lentAt: loanDateIso } : { borrowedAt: loanDateIso }),
       status: computedStatus,
       accountId: effectiveAccId,
     };
@@ -139,13 +156,14 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
       status: computedStatus,
       statusLabel: computedStatus === 'PAID' ? 'Settled' : computedStatus === 'PARTIAL' ? `Part (₹${numericPaid})` : kind === 'lent' ? 'Yet to receive' : 'Yet to pay',
       accountId: effectiveAccId,
+      date: loanDateIso,
       dueDate: dueAt || undefined,
     };
 
     let extraTransaction = undefined;
+    const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     if (kind === 'lent' && computedStatus === 'PAID' && loan.status !== 'PAID') {
       const settledAmount = numericPaid > 0 ? numericPaid : (remainingNum > 0 ? remainingNum : numericAmount);
-      const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
       extraTransaction = {
         optimisticData: {
           id: `temp-paid-back-${Date.now()}`,
@@ -154,6 +172,20 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
           date: todayFormatted,
           amount: settledAmount,
           type: 'INCOME' as const,
+          accountId: effectiveAccId,
+        },
+        apiPayload: null,
+      };
+    } else if (kind === 'borrowed' && computedStatus === 'PAID' && loan.status !== 'PAID') {
+      const settledAmount = numericPaid > 0 ? numericPaid : (remainingNum > 0 ? remainingNum : numericAmount);
+      extraTransaction = {
+        optimisticData: {
+          id: `temp-paid-back-${Date.now()}`,
+          name: personName.trim(),
+          category: 'Other',
+          date: todayFormatted,
+          amount: settledAmount,
+          type: 'EXPENSE' as const,
           accountId: effectiveAccId,
         },
         apiPayload: null,
@@ -365,6 +397,18 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
               className="form-control"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+
+          {/* Loan Date for Lent / Borrowed */}
+          <div className="form-group">
+            <label>{kind === 'lent' ? 'Date Lent' : 'Date Borrowed'}</label>
+            <input
+              type="date"
+              className="form-control"
+              value={loanDate}
+              onChange={(e) => setLoanDate(e.target.value)}
+              required
             />
           </div>
 

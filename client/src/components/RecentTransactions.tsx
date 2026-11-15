@@ -19,6 +19,7 @@ export interface TransactionItem {
   type: 'INCOME' | 'EXPENSE';
   accountId?: string | null;
   items?: TransactionBreakdownItem[];
+  occurredAt?: string;
 }
 
 interface RecentTransactionsProps {
@@ -153,20 +154,31 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = React.memo(
                       </div>
 
                       <div className="breakdown-items-list">
-                        {t.items!.map((item, idx) => (
-                          <div className="breakdown-item-row" key={item.id || idx}>
-                            <div className="breakdown-item-name" title={item.name}>
-                              <span className="bullet">•</span>
-                              <span className="item-name-text">{item.name}</span>
-                              {item.quantity && item.quantity > 1 && (
-                                <span className="breakdown-item-qty">×{item.quantity}</span>
-                              )}
+                        {t.items!.map((item, idx) => {
+                          const qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+                          const unitPrice = Number(item.price) || 0;
+                          const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+                          const hasMulti = item.quantity !== undefined && Number(item.quantity) !== 1 && Number(item.quantity) > 0;
+
+                          return (
+                            <div className="breakdown-item-row" key={item.id || idx}>
+                              <div className="breakdown-item-name" title={item.name}>
+                                <span className="bullet">•</span>
+                                <span className="item-name-text">{item.name}</span>
+                              </div>
+                              <div className="breakdown-item-pricing">
+                                {hasMulti && (
+                                  <span className="breakdown-item-calc">
+                                    {item.quantity} × {formatRupee(unitPrice)} =
+                                  </span>
+                                )}
+                                <span className="breakdown-item-price">
+                                  {formatRupee(lineTotal)}
+                                </span>
+                              </div>
                             </div>
-                            <span className="breakdown-item-price">
-                              {formatRupee(item.price)}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}

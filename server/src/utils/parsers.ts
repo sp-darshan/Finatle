@@ -3,6 +3,11 @@ export function parseAmount(value: unknown): number | null {
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
+export function parseQuantity(value: unknown): number | null {
+  const qty = Number(value);
+  return Number.isFinite(qty) && qty > 0 ? qty : null;
+}
+
 export function parseOptionalAge(value: unknown): number | null {
   if (value === undefined || value === null || value === '') return null;
   const parsed = parseInt(String(value), 10);
