@@ -1425,27 +1425,18 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
           >
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1rem', borderBottom: '1px solid var(--border-subtle, #f1f5f9)', paddingBottom: '0.85rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <div style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: '10px',
-                  background: '#ecfdf5',
-                  color: '#059669',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                  border: '1px solid #a7f3d0',
-                }}>
-                  <LuReceipt size={20} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                    {viewingReceiptTx.name}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
+                <CategoryBadge
+                  name={viewingReceiptTx.name ? viewingReceiptTx.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : viewingReceiptTx.name}
+                  category={viewingReceiptTx.category}
+                  size={42}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
+                    {viewingReceiptTx.name ? viewingReceiptTx.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : viewingReceiptTx.name}
                   </h3>
                   <p style={{ margin: '0.15rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    {viewingReceiptTx.category} • {viewingReceiptTx.date}
+                    {viewingReceiptTx.category ? `${viewingReceiptTx.category} • ` : ''}{viewingReceiptTx.date}
                   </p>
                 </div>
               </div>
@@ -1463,6 +1454,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
                 <LuX size={18} />

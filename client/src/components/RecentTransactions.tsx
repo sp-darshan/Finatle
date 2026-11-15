@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { CategoryBadge, PencilEditIcon } from './Icons';
-import { LuReceipt, LuChevronDown, LuChevronUp, LuShoppingBag } from 'react-icons/lu';
+import { LuReceipt, LuChevronDown, LuChevronUp } from 'react-icons/lu';
 import { formatRupee } from '../lib/formatters';
 
 export interface TransactionBreakdownItem {
@@ -146,8 +146,8 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = React.memo(
                   {hasItems && isExpanded && (
                     <div className="transaction-breakdown-container">
                       <div className="breakdown-header">
-                        <h5>
-                          <LuShoppingBag size={13} color="#059669" />
+                        <h5 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                          <CategoryBadge name={cleanName} category={t.category} size={20} />
                           Receipt Breakdown
                         </h5>
                         <span>{t.items!.length} {t.items!.length === 1 ? 'Item' : 'Items'}</span>
