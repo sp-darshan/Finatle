@@ -52,6 +52,9 @@ export class LentService {
     if (lentAt) {
       const parsedLentAt = new Date(lentAt);
       if (!isNaN(parsedLentAt.getTime())) {
+        if (parsedLentAt.getTime() > Date.now() + 14 * 60 * 60 * 1000) {
+          throw new BadRequestError('Loan date cannot be in the future.');
+        }
         finalLentAt = parsedLentAt;
       }
     }
@@ -194,7 +197,16 @@ export class LentService {
     const newPersonName = personName ? sanitizeString(personName) || lent.personName : lent.personName;
     const newDescription = description !== undefined ? sanitizeString(description) : lent.description;
     const newDueAt = dueAt !== undefined ? (dueAt ? new Date(dueAt) : null) : lent.dueAt;
-    const newLentAt = lentAt !== undefined ? (lentAt && !isNaN(new Date(lentAt).getTime()) ? new Date(lentAt) : lent.lentAt) : lent.lentAt;
+    let newLentAt = lent.lentAt;
+    if (lentAt !== undefined && lentAt) {
+      const parsedLentAt = new Date(lentAt);
+      if (!isNaN(parsedLentAt.getTime())) {
+        if (parsedLentAt.getTime() > Date.now() + 14 * 60 * 60 * 1000) {
+          throw new BadRequestError('Loan date cannot be in the future.');
+        }
+        newLentAt = parsedLentAt;
+      }
+    }
 
     const oldEffect = oldPaid - Number(lent.amount);
     const newEffect = newPaid - newAmount;

@@ -55,6 +55,9 @@ export class TransactionService {
     if (occurredAt) {
       const parsedDate = new Date(occurredAt);
       if (!isNaN(parsedDate.getTime())) {
+        if (parsedDate.getTime() > now.getTime() + 14 * 60 * 60 * 1000) {
+          throw new BadRequestError('Transaction date cannot be in the future.');
+        }
         const isToday =
           parsedDate.getUTCFullYear() === now.getUTCFullYear() &&
           parsedDate.getUTCMonth() === now.getUTCMonth() &&
@@ -279,6 +282,17 @@ export class TransactionService {
           }
         }
 
+        let finalOccurredAt = existing.occurredAt;
+        if (dto.occurredAt) {
+          const parsedDate = new Date(dto.occurredAt);
+          if (!isNaN(parsedDate.getTime())) {
+            if (parsedDate.getTime() > Date.now() + 14 * 60 * 60 * 1000) {
+              throw new BadRequestError('Transaction date cannot be in the future.');
+            }
+            finalOccurredAt = parsedDate;
+          }
+        }
+
         const transaction = await tx.transaction.update({
           where: { tid: existing.tid },
           data: {
@@ -287,7 +301,7 @@ export class TransactionService {
             amount: new Prisma.Decimal(newAmount),
             description: dto.description !== undefined ? sanitizeString(dto.description) : existing.description,
             category: dto.category !== undefined ? sanitizeString(dto.category) : existing.category,
-            occurredAt: dto.occurredAt ? new Date(dto.occurredAt) : existing.occurredAt,
+            occurredAt: finalOccurredAt,
           },
           include: {
             items: true,

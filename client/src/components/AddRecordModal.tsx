@@ -170,6 +170,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
   const customTotalLent = customPeople.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0);
   const customUserShare = Math.max(0, Math.round((numericAmount - customTotalLent) * 100) / 100);
 
+  const todayStr = getTodayDateString();
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -179,12 +181,21 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
       return;
     }
 
+    if (recordDate && recordDate > todayStr) {
+      setError('Date cannot be in the future. Please select today or an earlier date.');
+      return;
+    }
+
     const selectedCategory = category === 'Other' ? otherCategory.trim() || 'Other' : category;
     const effectiveAccountId = isSpecificAccount ? (selectedAccountId as string) : modalAccountId;
 
-    const [rYear, rMonth, rDay] = (recordDate || getTodayDateString()).split('-').map(Number);
-    const localDateObj = new Date(rYear, rMonth - 1, rDay, 12, 0, 0);
+    const now = new Date();
+    const [rYear, rMonth, rDay] = (recordDate || todayStr).split('-').map(Number);
+    const localDateObj = recordDate === todayStr || !recordDate
+      ? now
+      : new Date(rYear, rMonth - 1, rDay, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
     const dateIso = localDateObj.toISOString();
+    const createdIso = now.toISOString();
     const formattedDisplayDate = localDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
     if (kind === 'expense' || kind === 'income') {
@@ -202,6 +213,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         name: title.trim() || (kind === 'income' ? 'Income' : selectedCategory),
         category: selectedCategory,
         date: formattedDisplayDate,
+        occurredAt: dateIso,
+        createdAt: createdIso,
         amount: numericAmount,
         type: (kind === 'income' ? 'INCOME' : 'EXPENSE') as 'INCOME' | 'EXPENSE',
         accountId: effectiveAccountId || undefined,
@@ -298,6 +311,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             name: itemTitle,
             category: selectedCategory,
             date: formattedDisplayDate,
+            occurredAt: dateIso,
+            createdAt: createdIso,
             amount: numericAmount,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
@@ -379,6 +394,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             name: itemTitle,
             category: selectedCategory,
             date: formattedDisplayDate,
+            occurredAt: dateIso,
+            createdAt: createdIso,
             amount: numericAmount,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
@@ -533,7 +550,13 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 type="date"
                 className="form-control"
                 value={recordDate}
-                onChange={(e) => setRecordDate(e.target.value)}
+                max={todayStr}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRecordDate(val);
+                  if (val > todayStr) setError('Date cannot be in the future.');
+                  else setError('');
+                }}
                 required
               />
             </div>
@@ -562,7 +585,13 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 type="date"
                 className="form-control"
                 value={recordDate}
-                onChange={(e) => setRecordDate(e.target.value)}
+                max={todayStr}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRecordDate(val);
+                  if (val > todayStr) setError('Date cannot be in the future.');
+                  else setError('');
+                }}
                 required
               />
             </div>
@@ -638,7 +667,13 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                   className="form-control"
                   style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem', margin: 0 }}
                   value={recordDate}
-                  onChange={(e) => setRecordDate(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRecordDate(val);
+                    if (val > todayStr) setError('Date cannot be in the future.');
+                    else setError('');
+                  }}
                   required
                 />
               </div>

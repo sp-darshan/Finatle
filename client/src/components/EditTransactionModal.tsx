@@ -78,6 +78,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [personName, setPersonName] = useState('');
   const [dueAt, setDueAt] = useState('');
   const [txDate, setTxDate] = useState('');
+  const initialTxDateRef = useRef<string>('');
 
   // Receipt breakdown items
   const [items, setItems] = useState<TransactionBreakdownItem[]>([]);
@@ -120,7 +121,9 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       setPersonName('');
       setDueAt('');
       const initialDate = (transaction as any).occurredAt || transaction.date;
-      setTxDate(initialDate ? (formatToInputDate(initialDate) || getTodayDateString()) : getTodayDateString());
+      const formattedInputDate = initialDate ? (formatToInputDate(initialDate) || getTodayDateString()) : getTodayDateString();
+      setTxDate(formattedInputDate);
+      initialTxDateRef.current = formattedInputDate;
       setSplitType('EQUAL');
       setSplitPeopleCount('4');
       setEqualFriendNames(['', '', '']);
@@ -258,6 +261,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const computedLentAmount = splitType === 'EQUAL' ? equalTotalLent : customTotalLent;
   const computedUserShare = splitType === 'EQUAL' ? equalUserShare : customUserShare;
 
+  const todayStr = getTodayDateString();
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -268,14 +273,26 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       return;
     }
 
+    if (txDate && txDate > todayStr) {
+      setError('Date cannot be in the future. Please select today or an earlier date.');
+      return;
+    }
+
     const resolvedCategory = category === 'Other' && otherCategory.trim()
       ? otherCategory.trim()
       : category;
 
-    const [tYear, tMonth, tDay] = (txDate || getTodayDateString()).split('-').map(Number);
-    const txDateObj = new Date(tYear, tMonth - 1, tDay, 12, 0, 0);
+    const now = new Date();
+    const effectiveTxDate = txDate || todayStr;
+    const [tYear, tMonth, tDay] = effectiveTxDate.split('-').map(Number);
+    const keepOriginalTimestamp = effectiveTxDate === initialTxDateRef.current && Boolean((transaction as any).occurredAt);
+    const txDateObj = keepOriginalTimestamp
+      ? new Date((transaction as any).occurredAt)
+      : effectiveTxDate === todayStr
+      ? now
+      : new Date(tYear, tMonth - 1, tDay, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
     const formattedDate = txDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-    const txDateIso = txDateObj.toISOString();
+    const txDateIso = keepOriginalTimestamp ? (transaction as any).occurredAt : txDateObj.toISOString();
 
     // 1. Standard Expense or Income update
     if (mode === 'EXPENSE' || mode === 'INCOME') {
@@ -720,7 +737,13 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                   type="date"
                   className="form-control"
                   value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTxDate(val);
+                    if (val > todayStr) setError('Date cannot be in the future.');
+                    else setError(null);
+                  }}
                   required
                 />
               </div>
@@ -799,7 +822,13 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                   type="date"
                   className="form-control"
                   value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTxDate(val);
+                    if (val > todayStr) setError('Date cannot be in the future.');
+                    else setError(null);
+                  }}
                   required
                 />
               </div>
@@ -872,7 +901,13 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                   type="date"
                   className="form-control"
                   value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTxDate(val);
+                    if (val > todayStr) setError('Date cannot be in the future.');
+                    else setError(null);
+                  }}
                   required
                 />
               </div>
@@ -1254,7 +1289,13 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                   type="date"
                   className="form-control"
                   value={txDate}
-                  onChange={(e) => setTxDate(e.target.value)}
+                  max={todayStr}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setTxDate(val);
+                    if (val > todayStr) setError('Date cannot be in the future.');
+                    else setError(null);
+                  }}
                   required
                 />
               </div>

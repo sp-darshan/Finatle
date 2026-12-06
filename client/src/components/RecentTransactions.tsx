@@ -20,6 +20,7 @@ export interface TransactionItem {
   accountId?: string | null;
   items?: TransactionBreakdownItem[];
   occurredAt?: string;
+  createdAt?: string;
 }
 
 interface RecentTransactionsProps {

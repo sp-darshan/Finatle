@@ -43,6 +43,9 @@ export class BorrowedService {
     if (borrowedAt) {
       const parsedBorrowedAt = new Date(borrowedAt);
       if (!isNaN(parsedBorrowedAt.getTime())) {
+        if (parsedBorrowedAt.getTime() > Date.now() + 14 * 60 * 60 * 1000) {
+          throw new BadRequestError('Loan date cannot be in the future.');
+        }
         finalBorrowedAt = parsedBorrowedAt;
       }
     }
@@ -187,7 +190,16 @@ export class BorrowedService {
     const newPersonName = personName ? sanitizeString(personName) || borrowed.personName : borrowed.personName;
     const newDescription = description !== undefined ? sanitizeString(description) : borrowed.description;
     const newDueAt = dueAt !== undefined ? (dueAt ? new Date(dueAt) : null) : borrowed.dueAt;
-    const newBorrowedAt = borrowedAt !== undefined ? (borrowedAt && !isNaN(new Date(borrowedAt).getTime()) ? new Date(borrowedAt) : borrowed.borrowedAt) : borrowed.borrowedAt;
+    let newBorrowedAt = borrowed.borrowedAt;
+    if (borrowedAt !== undefined && borrowedAt) {
+      const parsedBorrowedAt = new Date(borrowedAt);
+      if (!isNaN(parsedBorrowedAt.getTime())) {
+        if (parsedBorrowedAt.getTime() > Date.now() + 14 * 60 * 60 * 1000) {
+          throw new BadRequestError('Loan date cannot be in the future.');
+        }
+        newBorrowedAt = parsedBorrowedAt;
+      }
+    }
 
     const oldEffect = Number(borrowed.amount) - oldPaid;
     const newEffect = newAmount - newPaid;

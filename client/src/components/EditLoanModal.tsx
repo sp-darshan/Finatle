@@ -36,6 +36,8 @@ const formatIsoToInputDate = (d?: string | Date | null) => {
   return `${year}-${month}-${day}`;
 };
 
+const getTodayDateString = () => formatIsoToInputDate(new Date());
+
 export const EditLoanModal: React.FC<EditLoanModalProps> = ({
   isOpen,
   onClose,
@@ -108,6 +110,8 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
   const extraPaid = Math.max(0, paidNum - totalNum);
 
 
+  const todayStr = getTodayDateString();
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -115,6 +119,11 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
     const numericAmount = parseFloat(amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
       setError('Please enter a valid amount greater than 0');
+      return;
+    }
+
+    if (loanDate && loanDate > todayStr) {
+      setError('Loan date cannot be in the future. Please select today or an earlier date.');
       return;
     }
 
@@ -161,6 +170,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
     };
 
     let extraTransaction = undefined;
+    const nowIso = new Date().toISOString();
     const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     if (kind === 'lent' && computedStatus === 'PAID' && loan.status !== 'PAID') {
       const settledAmount = numericPaid > 0 ? numericPaid : (remainingNum > 0 ? remainingNum : numericAmount);
@@ -170,6 +180,8 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
           name: personName.trim(),
           category: 'Other (Paid Back)',
           date: todayFormatted,
+          occurredAt: nowIso,
+          createdAt: nowIso,
           amount: settledAmount,
           type: 'INCOME' as const,
           accountId: effectiveAccId,
@@ -184,6 +196,8 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
           name: personName.trim(),
           category: 'Other',
           date: todayFormatted,
+          occurredAt: nowIso,
+          createdAt: nowIso,
           amount: settledAmount,
           type: 'EXPENSE' as const,
           accountId: effectiveAccId,
@@ -407,7 +421,13 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
               type="date"
               className="form-control"
               value={loanDate}
-              onChange={(e) => setLoanDate(e.target.value)}
+              max={todayStr}
+              onChange={(e) => {
+                const val = e.target.value;
+                setLoanDate(val);
+                if (val > todayStr) setError('Loan date cannot be in the future.');
+                else setError('');
+              }}
               required
             />
           </div>

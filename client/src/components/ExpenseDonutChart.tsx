@@ -94,8 +94,10 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
 }) => {
   const [timeRange, setTimeRange] = useState(defaultRange);
   const [showCustomPicker, setShowCustomPicker] = useState(false);
+  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
 
   const now = new Date();
+  const todayStr = formatDateToYMD(now);
   const currentMonthName = now.toLocaleDateString('en-US', { month: 'short' });
   const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const lastMonthName = lastMonthDate.toLocaleDateString('en-US', { month: 'short' });
@@ -146,6 +148,10 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
         if (!isNaN(y) && !isNaN(m) && !isNaN(d)) {
           end = new Date(y, m - 1, d, 23, 59, 59, 999);
         }
+      }
+
+      if (start && end && start > end) {
+        start = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 0, 0, 0, 0);
       }
 
       if (start && end) {
@@ -301,9 +307,22 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 type="date"
                 className="chart-date-input"
                 value={customStartDate}
-                max={customEndDate || undefined}
+                max={customEndDate && customEndDate <= todayStr ? customEndDate : todayStr}
                 onChange={(e) => {
-                  setCustomStartDate(e.target.value);
+                  const val = e.target.value;
+                  if (!val) {
+                    setCustomStartDate('');
+                    setDateRangeError(null);
+                  } else if (val > todayStr) {
+                    setCustomStartDate(customEndDate && customEndDate <= todayStr ? customEndDate : todayStr);
+                    setDateRangeError('From date cannot be in the future.');
+                  } else if (customEndDate && val > customEndDate) {
+                    setCustomStartDate(customEndDate);
+                    setDateRangeError('From date cannot exceed To date.');
+                  } else {
+                    setCustomStartDate(val);
+                    setDateRangeError(null);
+                  }
                   if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
                 }}
               />
@@ -316,8 +335,22 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 className="chart-date-input"
                 value={customEndDate}
                 min={customStartDate || undefined}
+                max={todayStr}
                 onChange={(e) => {
-                  setCustomEndDate(e.target.value);
+                  const val = e.target.value;
+                  if (!val) {
+                    setCustomEndDate('');
+                    setDateRangeError(null);
+                  } else if (val > todayStr) {
+                    setCustomEndDate(todayStr);
+                    setDateRangeError('To date cannot be in the future.');
+                  } else if (customStartDate && val < customStartDate) {
+                    setCustomEndDate(customStartDate);
+                    setDateRangeError('To date cannot be earlier than From date.');
+                  } else {
+                    setCustomEndDate(val);
+                    setDateRangeError(null);
+                  }
                   if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
                 }}
               />
@@ -334,6 +367,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 start.setDate(end.getDate() - 6);
                 setCustomStartDate(formatDateToYMD(start));
                 setCustomEndDate(formatDateToYMD(end));
+                setDateRangeError(null);
                 if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
               }}
             >
@@ -348,6 +382,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 start.setDate(end.getDate() - 29);
                 setCustomStartDate(formatDateToYMD(start));
                 setCustomEndDate(formatDateToYMD(end));
+                setDateRangeError(null);
                 if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
               }}
             >
@@ -360,6 +395,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
                 const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
                 setCustomStartDate(formatDateToYMD(firstDay));
                 setCustomEndDate(formatDateToYMD(now));
+                setDateRangeError(null);
                 if (timeRange !== 'Specific Timeframe') setTimeRange('Specific Timeframe');
               }}
             >
@@ -371,12 +407,18 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
               onClick={() => {
                 setTimeRange('This Month');
                 setShowCustomPicker(false);
+                setDateRangeError(null);
               }}
               title="Reset to This Month"
             >
               Reset
             </button>
           </div>
+          {dateRangeError && (
+            <div style={{ width: '100%', fontSize: '0.72rem', fontWeight: 600, color: '#dc2626', marginTop: '0.15rem' }}>
+              {dateRangeError}
+            </div>
+          )}
         </div>
       )}
 

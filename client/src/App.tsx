@@ -34,6 +34,28 @@ import { useGreeting } from './lib/greeting';
 
 const VALID_TABS: TabType[] = ['dashboard', 'transactions', 'budgets', 'analytics', 'loans', 'settings'];
 
+const getTxDayTime = (tx: { occurredAt?: string; date?: string; createdAt?: string }): number => {
+  const raw = tx.occurredAt || tx.date || tx.createdAt;
+  if (!raw) return 0;
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return 0;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+};
+
+const sortTransactionsDesc = <T extends { occurredAt?: string; date?: string; createdAt?: string }>(list: T[]): T[] => {
+  return [...list].sort((a, b) => {
+    const dayA = getTxDayTime(a);
+    const dayB = getTxDayTime(b);
+    if (dayB !== dayA) return dayB - dayA;
+    const createdA = new Date(a.createdAt || a.occurredAt || a.date || 0).getTime();
+    const createdB = new Date(b.createdAt || b.occurredAt || b.date || 0).getTime();
+    if (createdB !== createdA) return createdB - createdA;
+    const occA = new Date(a.occurredAt || a.date || 0).getTime();
+    const occB = new Date(b.occurredAt || b.date || 0).getTime();
+    return occB - occA;
+  });
+};
+
 function parseTabFromUrl(): TabType | null {
   if (typeof window === 'undefined') return null;
   const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
@@ -230,9 +252,11 @@ export function App() {
       const tombstones = getPersistentTombstones('tx', uid);
       const cached = localStorage.getItem(`finatle_cache_tx_${uid}`);
       const raw: TransactionItem[] = cached ? JSON.parse(cached) : [];
-      return raw
-        .filter((t) => !tombstones.has(t.id))
-        .map((t) => ({ ...t, name: cleanSplitText(t.name) }));
+      return sortTransactionsDesc(
+        raw
+          .filter((t) => !tombstones.has(t.id))
+          .map((t) => ({ ...t, name: cleanSplitText(t.name) }))
+      );
     } catch {
       return [];
     }
@@ -475,14 +499,9 @@ export function App() {
         const accTombstones = getPersistentTombstones('account', uid);
         const budgetTombstones = getPersistentTombstones('budget', uid);
 
-        // Transactions strictly from DB / Cache (sorted by most recent first)
+        // Transactions strictly from DB / Cache (sorted by date day first, then exact entry order)
         if (data.transactions && Array.isArray(data.transactions)) {
-          const sorted = [...data.transactions].sort((a: any, b: any) => {
-            const timeA = new Date(a.occurredAt || a.createdAt).getTime();
-            const timeB = new Date(b.occurredAt || b.createdAt).getTime();
-            if (timeB !== timeA) return timeB - timeA;
-            return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-          });
+          const sorted = sortTransactionsDesc(data.transactions);
 
           const mapped: TransactionItem[] = sorted
             .filter((t: any) => 
@@ -496,6 +515,8 @@ export function App() {
               name: cleanSplitText(t.description) || t.category || 'Transaction',
               category: (t.category === 'General' || !t.category) ? 'Groceries' : t.category,
               date: new Date(t.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+              occurredAt: t.occurredAt,
+              createdAt: t.createdAt,
               amount: Number(t.amount),
               type: t.type,
               accountId: t.accountId || null,
@@ -546,7 +567,7 @@ export function App() {
               }
               return t;
             });
-            const merged = [...pendingOptimistic.filter((p) => !serverIds.has(p.id)), ...serverMappedWithPendingEdits];
+            const merged = sortTransactionsDesc([...pendingOptimistic.filter((p) => !serverIds.has(p.id)), ...serverMappedWithPendingEdits]);
             localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(merged));
             return merged;
           });
@@ -747,7 +768,7 @@ export function App() {
     const cachedTx = localStorage.getItem(`finatle_cache_tx_${uid}`);
     if (cachedTx) {
       try {
-        setTransactions(JSON.parse(cachedTx));
+        setTransactions(sortTransactionsDesc(JSON.parse(cachedTx)));
       } catch {}
     }
     const cachedLoans = localStorage.getItem(`finatle_cache_loans_${uid}`);
@@ -1069,7 +1090,7 @@ export function App() {
         };
 
         setTransactions((prev) => {
-          const updated = [optWithAccount, ...prev];
+          const updated = sortTransactionsDesc([optWithAccount, ...prev]);
           localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
           return updated;
         });
@@ -1100,12 +1121,14 @@ export function App() {
                   name: data.transaction?.description || userShareTransaction.optimisticData.name,
                   category: data.transaction?.category || userShareTransaction.optimisticData.category,
                   date: data.transaction?.occurredAt ? new Date(data.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : userShareTransaction.optimisticData.date,
+                  occurredAt: data.transaction?.occurredAt || userShareTransaction.optimisticData.occurredAt,
+                  createdAt: data.transaction?.createdAt || userShareTransaction.optimisticData.createdAt,
                   amount: Number(data.transaction?.amount ?? userShareTransaction.optimisticData.amount),
                   type: data.transaction?.type || userShareTransaction.optimisticData.type,
                   accountId: data.transaction?.accountId || txAccountId,
                   items: existingItems,
                 };
-                const updated = prev.map((t) => (t.id === userShareTransaction.optimisticData.id ? realItem : t));
+                const updated = sortTransactionsDesc(prev.map((t) => (t.id === userShareTransaction.optimisticData.id ? realItem : t)));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1201,12 +1224,7 @@ export function App() {
 
       recentlyAddedTxIdsRef.current.add(optWithAccount.id);
       setTransactions((prev) => {
-        const updated = [optWithAccount, ...prev];
-        updated.sort((a, b) => {
-          const timeA = new Date((a as any).occurredAt || a.date || 0).getTime();
-          const timeB = new Date((b as any).occurredAt || b.date || 0).getTime();
-          return timeB - timeA;
-        });
+        const updated = sortTransactionsDesc([optWithAccount, ...prev]);
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1258,6 +1276,8 @@ export function App() {
                   name: effectiveName,
                   category: (effectiveCategory === 'General' || !effectiveCategory) ? 'Groceries' : effectiveCategory,
                   date: new Date(data.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  occurredAt: data.transaction.occurredAt,
+                  createdAt: data.transaction.createdAt || currentTx?.createdAt || optimisticData.createdAt,
                   amount: effectiveAmount,
                   type: data.transaction.type,
                   accountId: data.transaction.accountId || txAccountId,
@@ -1284,7 +1304,7 @@ export function App() {
                   }).catch(() => {});
                 }
 
-                const updated = prev.map((t) => (t.id === optimisticData.id ? realItem : t));
+                const updated = sortTransactionsDesc(prev.map((t) => (t.id === optimisticData.id ? realItem : t)));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1453,17 +1473,12 @@ export function App() {
 
       // Instant local state update (0ms reflection)
       setTransactions((prev) => {
-        const updated = prev.map((t) => {
+        const updated = sortTransactionsDesc(prev.map((t) => {
           if (t.id === targetId || (mappedRealId && t.id === mappedRealId)) {
             return { ...updatedData, id: t.id };
           }
           return t;
-        });
-        updated.sort((a, b) => {
-          const timeA = new Date((a as any).occurredAt || a.date || 0).getTime();
-          const timeB = new Date((b as any).occurredAt || b.date || 0).getTime();
-          return timeB - timeA;
-        });
+        }));
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -1534,18 +1549,20 @@ export function App() {
                 ...updatedData,
                 id: realId,
                 name: updatedData.name, // Local dashboard edit is PRIMARY
+                occurredAt: serverTx.occurredAt || updatedData.occurredAt,
+                createdAt: serverTx.createdAt || updatedData.createdAt,
                 items: serverItems,
               };
 
               locallyModifiedTxRef.current.set(realId, { tx: finalTx, timestamp: Date.now() });
 
               setTransactions((prev) => {
-                const updated = prev.map((t) => {
+                const updated = sortTransactionsDesc(prev.map((t) => {
                   if (t.id === targetId || t.id === realId) {
                     return finalTx;
                   }
                   return t;
-                });
+                }));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1824,7 +1841,7 @@ export function App() {
         recentlyAddedTxIdsRef.current.add(optTx.id);
 
         setTransactions((prev) => {
-          const updated = [optTx, ...prev];
+          const updated = sortTransactionsDesc([optTx, ...prev]);
           localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
           return updated;
         });
@@ -1901,6 +1918,8 @@ export function App() {
                 date: serverTx.occurredAt
                   ? new Date(serverTx.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                   : (currentOptTx?.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })),
+                occurredAt: serverTx.occurredAt || currentOptTx?.occurredAt,
+                createdAt: serverTx.createdAt || currentOptTx?.createdAt,
                 amount: Number(serverTx.amount ?? (currentOptTx?.amount || 0)),
                 type: serverTx.type || (isBorrowed ? 'EXPENSE' : 'INCOME'),
                 accountId: serverTx.accountId || currentTargetAccId || fallbackAccId,
@@ -1915,8 +1934,9 @@ export function App() {
                 } else {
                   updated = prev;
                 }
-                localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
-                return updated;
+                const sortedUpdated = sortTransactionsDesc(updated);
+                localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(sortedUpdated));
+                return sortedUpdated;
               });
             }
 
@@ -1992,12 +2012,15 @@ export function App() {
         ? (targetLoan.amount - (targetLoan.paidAmount || 0))
         : targetLoan.amount;
       targetAccId = targetLoan.accountId || (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
+      const settleNowIso = new Date().toISOString();
 
       const optTx: TransactionItem = {
         id: tempTxId,
         name: targetLoan.personName,
         category: 'Other (Paid Back)',
         date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        occurredAt: settleNowIso,
+        createdAt: settleNowIso,
         amount: settledAmount,
         type: 'INCOME',
         accountId: targetAccId,
@@ -2005,7 +2028,7 @@ export function App() {
 
       recentlyAddedTxIdsRef.current.add(tempTxId);
       setTransactions((prev) => {
-        const updated = [optTx, ...prev];
+        const updated = sortTransactionsDesc([optTx, ...prev]);
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -2026,12 +2049,15 @@ export function App() {
         ? (targetLoan.amount - (targetLoan.paidAmount || 0))
         : targetLoan.amount;
       targetAccId = targetLoan.accountId || (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
+      const settleNowIso = new Date().toISOString();
 
       const optTx: TransactionItem = {
         id: tempTxId,
         name: targetLoan.personName,
         category: 'Other',
         date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        occurredAt: settleNowIso,
+        createdAt: settleNowIso,
         amount: settledAmount,
         type: 'EXPENSE',
         accountId: targetAccId,
@@ -2039,7 +2065,7 @@ export function App() {
 
       recentlyAddedTxIdsRef.current.add(tempTxId);
       setTransactions((prev) => {
-        const updated = [optTx, ...prev];
+        const updated = sortTransactionsDesc([optTx, ...prev]);
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
@@ -2096,6 +2122,8 @@ export function App() {
             date: resData.transaction.occurredAt
               ? new Date(resData.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
               : new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            occurredAt: resData.transaction.occurredAt,
+            createdAt: resData.transaction.createdAt,
             amount: Number(resData.transaction.amount),
             type: resData.transaction.type || (isBorrowed ? 'EXPENSE' : 'INCOME'),
             accountId: resData.transaction.accountId || targetAccId,
@@ -2109,8 +2137,9 @@ export function App() {
             } else {
               updated = prev;
             }
-            localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
-            return updated;
+            const sortedUpdated = sortTransactionsDesc(updated);
+            localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(sortedUpdated));
+            return sortedUpdated;
           });
         }
         if (resData.account) {
@@ -2155,7 +2184,9 @@ export function App() {
 
     const uid = user?.uid || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')!).uid : 'default');
     const tempTxId = `temp-scan-tx-${Date.now()}`;
-    const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const scanOccurredAt = scanned.occurredAt || (scanned.date ? new Date(scanned.date).toISOString() : new Date().toISOString());
+    const scanCreatedAt = new Date().toISOString();
+    const scanDateFormatted = new Date(scanOccurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const targetAccountId = scanned.accountId || (selectedAccountId !== 'ALL' ? selectedAccountId : undefined);
 
     try {
@@ -2166,14 +2197,16 @@ export function App() {
             id: tempTxId,
             name: scanned.name,
             category: scanned.category,
-            date: todayFormatted,
+            date: scanDateFormatted,
+            occurredAt: scanOccurredAt,
+            createdAt: scanCreatedAt,
             amount: scanned.splitDetails.userShare,
             type: 'EXPENSE',
             accountId: targetAccountId,
             items: scanned.items,
           };
           setTransactions((prev) => {
-            const updated = [optimisticTx, ...prev];
+            const updated = sortTransactionsDesc([optimisticTx, ...prev]);
             localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
             return updated;
           });
@@ -2189,7 +2222,7 @@ export function App() {
               amount: scanned.splitDetails.userShare,
               description: scanned.name,
               category: scanned.category,
-              occurredAt: scanned.date,
+              occurredAt: scanOccurredAt,
               accountId: targetAccountId,
               items: scanned.items,
             }),
@@ -2206,14 +2239,18 @@ export function App() {
                   id: realTxId,
                   name: data.transaction.description || scanned.name,
                   category: data.transaction.category || scanned.category,
-                  date: todayFormatted,
+                  date: data.transaction.occurredAt
+                    ? new Date(data.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                    : scanDateFormatted,
+                  occurredAt: data.transaction.occurredAt || scanOccurredAt,
+                  createdAt: data.transaction.createdAt || scanCreatedAt,
                   amount: Number(data.transaction.amount ?? scanned.splitDetails?.userShare),
                   type: 'EXPENSE',
                   accountId: data.transaction.accountId || targetAccountId,
                   items: data.transaction.items || scanned.items,
                 };
                 setTransactions((prev) => {
-                  const updated = prev.map((t) => (t.id === tempTxId ? realItem : t));
+                  const updated = sortTransactionsDesc(prev.map((t) => (t.id === tempTxId ? realItem : t)));
                   localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                   return updated;
                 });
@@ -2381,7 +2418,9 @@ export function App() {
           id: tempTxId,
           name: scanned.name,
           category: scanned.category,
-          date: todayFormatted,
+          date: scanDateFormatted,
+          occurredAt: scanOccurredAt,
+          createdAt: scanCreatedAt,
           amount: scanned.amount,
           type: directType,
           accountId: targetAccountId,
@@ -2389,7 +2428,7 @@ export function App() {
         };
 
         setTransactions((prev) => {
-          const updated = [optimisticTx, ...prev];
+          const updated = sortTransactionsDesc([optimisticTx, ...prev]);
           localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
           return updated;
         });
@@ -2406,7 +2445,7 @@ export function App() {
             amount: scanned.amount,
             description: scanned.name,
             category: scanned.category,
-            occurredAt: scanned.date,
+            occurredAt: scanOccurredAt,
             accountId: targetAccountId,
             items: scanned.items,
           }),
@@ -2423,14 +2462,18 @@ export function App() {
                 id: realTxId,
                 name: data.transaction.description || scanned.name,
                 category: data.transaction.category || scanned.category,
-                date: todayFormatted,
+                date: data.transaction.occurredAt
+                  ? new Date(data.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                  : scanDateFormatted,
+                occurredAt: data.transaction.occurredAt || scanOccurredAt,
+                createdAt: data.transaction.createdAt || scanCreatedAt,
                 amount: Number(data.transaction.amount),
                 type: directType,
                 accountId: data.transaction.accountId || targetAccountId,
                 items: data.transaction.items || scanned.items,
               };
               setTransactions((prev) => {
-                const updated = prev.map((t) => (t.id === tempTxId ? realItem : t));
+                const updated = sortTransactionsDesc(prev.map((t) => (t.id === tempTxId ? realItem : t)));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });

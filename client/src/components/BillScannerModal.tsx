@@ -19,6 +19,7 @@ export interface ScannedBillPayload {
   category: string;
   amount: number;
   date?: string;
+  occurredAt?: string;
   accountId?: string;
   items?: Array<{ id?: string; name: string; price: number; quantity?: number }>;
   splitDetails?: {
@@ -91,11 +92,19 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
   const [isEditingItems, setIsEditingItems] = useState(false);
 
   // Editable bill fields
+  const getTodayDateString = () => {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+  const todayStr = getTodayDateString();
   const [merchantName, setMerchantName] = useState('');
   const [totalAmount, setTotalAmount] = useState<string>('');
   const [category, setCategory] = useState('Dining');
   const [otherCategory, setOtherCategory] = useState('');
-  const [billDate, setBillDate] = useState(new Date().toISOString().split('T')[0]);
+  const [billDate, setBillDate] = useState(getTodayDateString);
 
   // Mode: EXPENSE | INCOME | SPLIT
   const [recordMode, setRecordMode] = useState<'EXPENSE' | 'INCOME' | 'SPLIT'>('EXPENSE');
@@ -225,7 +234,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
     date?: string;
     items?: Array<{ name: string; price: number; quantity?: number }>;
   }) => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayDateString();
     const initialItems = data.items || [];
     setScannedResult({
       merchant: data.merchant || 'Store Bill',
@@ -359,6 +368,11 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
       return;
     }
 
+    if (billDate && billDate > todayStr) {
+      setError('Bill date cannot be in the future. Please select today or an earlier date.');
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
 
@@ -386,6 +400,14 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
           return;
         }
       }
+
+      const effectiveBillDate = billDate || todayStr;
+      const now = new Date();
+      const [bYear, bMonth, bDay] = effectiveBillDate.split('-').map(Number);
+      const billDateObj = effectiveBillDate === todayStr
+        ? now
+        : new Date(bYear, bMonth - 1, bDay, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+      const billOccurredIso = billDateObj.toISOString();
 
       if (recordMode === 'SPLIT') {
         if (splitType === 'CUSTOM') {
@@ -415,6 +437,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             category: finalCategory,
             amount: parsedTotal,
             date: billDate,
+            occurredAt: billOccurredIso,
             accountId: effectiveAccountId || undefined,
             items: validItems,
             splitDetails: {
@@ -439,6 +462,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             category: finalCategory,
             amount: parsedTotal,
             date: billDate,
+            occurredAt: billOccurredIso,
             accountId: effectiveAccountId || undefined,
             items: validItems,
             splitDetails: {
@@ -458,6 +482,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
           category: finalCategory,
           amount: parsedTotal,
           date: billDate,
+          occurredAt: billOccurredIso,
           accountId: effectiveAccountId || undefined,
           items: validItems,
         });
@@ -892,7 +917,13 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
                     className="form-control"
                     style={{ fontSize: '0.85rem', padding: '0.5rem 0.65rem', width: '100%', maxWidth: '100%', boxSizing: 'border-box', minWidth: 0 }}
                     value={billDate}
-                    onChange={(e) => setBillDate(e.target.value)}
+                    max={todayStr}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBillDate(val);
+                      if (val > todayStr) setError('Bill date cannot be in the future.');
+                      else setError(null);
+                    }}
                   />
                 </div>
               </div>
