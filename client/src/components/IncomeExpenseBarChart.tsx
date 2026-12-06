@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { FaChartSimple } from 'react-icons/fa6';
-import { formatRupee } from '../lib/formatters';
+import { formatRupee, getPersonalExpenseAmount } from '../lib/formatters';
 import type { TransactionItem } from './RecentTransactions';
 import { CustomDropdown } from './CustomDropdown';
 
@@ -38,9 +38,14 @@ export const IncomeExpenseBarChart: React.FC<IncomeExpenseBarChartProps> = React
       const y = d.getFullYear();
       const entry = monthlyData.find((m) => m.month === mName && m.year === y);
       if (entry) {
-        if (t.type === 'INCOME') entry.income += Number(t.amount);
-        else entry.expenses += Number(t.amount);
-        totalActivity += Number(t.amount);
+        if (t.type === 'INCOME') {
+          entry.income += Number(t.amount);
+          totalActivity += Number(t.amount);
+        } else {
+          const personalExp = getPersonalExpenseAmount(t);
+          entry.expenses += personalExp;
+          totalActivity += personalExp;
+        }
       }
     }
   });

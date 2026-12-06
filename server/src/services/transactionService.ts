@@ -60,11 +60,12 @@ export class TransactionService {
         if (parsedDate.getTime() > now.getTime() + 14 * 60 * 60 * 1000) {
           throw new BadRequestError('Transaction date cannot be in the future.');
         }
+        const isDateOnly = typeof occurredAt === 'string' && occurredAt.trim().length <= 10;
         const isToday =
           parsedDate.getUTCFullYear() === now.getUTCFullYear() &&
           parsedDate.getUTCMonth() === now.getUTCMonth() &&
           parsedDate.getUTCDate() === now.getUTCDate();
-        finalOccurredAt = isToday ? now : parsedDate;
+        finalOccurredAt = isDateOnly && isToday ? now : parsedDate;
       }
     }
 

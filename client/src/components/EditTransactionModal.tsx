@@ -328,10 +328,16 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       }
 
       isSubmittingRef.current = true;
+      const updatedPersonalAmount =
+        mode === 'EXPENSE' && typeof transaction.splitLentAmount === 'number'
+          ? Math.max(0, Math.round((parsedAmount - transaction.splitLentAmount) * 100) / 100)
+          : undefined;
+
       const updatedItem: TransactionItem = {
         ...transaction,
         type: mode,
         amount: parsedAmount,
+        ...(updatedPersonalAmount !== undefined ? { personalAmount: updatedPersonalAmount } : {}),
         name: description.trim() || (mode === 'INCOME' ? 'Income' : resolvedCategory),
         category: resolvedCategory,
         accountId: selectedAccountId || undefined,
@@ -490,6 +496,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           name: itemTitle,
           category: resolvedCategory,
           amount: parsedAmount,
+          personalAmount: equalUserShare,
+          splitLentAmount: equalTotalLent,
           type: 'EXPENSE' as const,
           accountId: selectedAccountId || undefined,
           date: formattedDate,
@@ -573,6 +581,8 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           name: itemTitle,
           category: resolvedCategory,
           amount: parsedAmount,
+          personalAmount: customUserShare,
+          splitLentAmount: customTotalLent,
           type: 'EXPENSE' as const,
           accountId: selectedAccountId || undefined,
           date: formattedDate,

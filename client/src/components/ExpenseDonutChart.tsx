@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { FaChartPie } from 'react-icons/fa6';
 import { LuCalendar } from 'react-icons/lu';
-import { formatRupee } from '../lib/formatters';
+import { formatRupee, getPersonalExpenseAmount } from '../lib/formatters';
 import { CustomDropdown } from './CustomDropdown';
 import type { TransactionItem } from './RecentTransactions';
 
@@ -213,7 +213,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
 
       const rawCat = t.category;
       const cat = (!rawCat || rawCat === 'General') ? 'Groceries' : rawCat;
-      const amt = Number(t.amount || 0);
+      const amt = getPersonalExpenseAmount(t);
       catMap[cat] = (catMap[cat] || 0) + amt;
       periodTotal += amt;
     });

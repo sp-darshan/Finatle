@@ -337,6 +337,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             occurredAt: dateIso,
             createdAt: createdIso,
             amount: numericAmount,
+            personalAmount: equalUserShare,
+            splitLentAmount: equalTotalLent,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
           },
@@ -424,6 +426,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             occurredAt: dateIso,
             createdAt: createdIso,
             amount: numericAmount,
+            personalAmount: customUserShare,
+            splitLentAmount: customTotalLent,
             type: 'EXPENSE' as const,
             accountId: effectiveAccountId || undefined,
           },
@@ -1006,11 +1010,11 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 }}
               >
                 <div>
-                  <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Your Personal Expense</div>
+                  <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Your Personal Share</div>
                   <div style={{ fontSize: '1rem', fontWeight: 800, color: '#dc2626' }}>
                     {formatRupee(splitType === 'EQUAL' ? equalUserShare : customUserShare)}
                   </div>
-                  <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Recorded to Transactions</div>
+                  <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>Counted in Insights & Budgets</div>
                 </div>
 
                 <div style={{ borderLeft: '1px solid #e2e8f0', paddingLeft: '0.5rem' }}>

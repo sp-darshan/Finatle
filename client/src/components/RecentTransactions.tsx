@@ -16,6 +16,8 @@ export interface TransactionItem {
   category: string;
   date: string;
   amount: number;
+  personalAmount?: number;
+  splitLentAmount?: number;
   type: 'INCOME' | 'EXPENSE';
   accountId?: string | null;
   items?: TransactionBreakdownItem[];
@@ -106,7 +108,25 @@ export const RecentTransactions: React.FC<RecentTransactionsProps> = React.memo(
                             </span>
                           )}
                         </div>
-                        <p>{t.category ? `${t.category} • ` : ''}{t.date}</p>
+                        <p style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          <span>{t.category ? `${t.category} • ` : ''}{t.date}</span>
+                          {!isIncome && typeof t.personalAmount === 'number' && t.personalAmount < t.amount && (
+                            <span
+                              style={{
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                color: '#047857',
+                                background: '#ecfdf5',
+                                border: '1px solid #a7f3d0',
+                                padding: '0.05rem 0.4rem',
+                                borderRadius: '9999px',
+                              }}
+                              title={`Full bill paid: ${formatRupee(t.amount)} • Counted in Insights: ${formatRupee(t.personalAmount)}`}
+                            >
+                              Your share: {formatRupee(t.personalAmount)}
+                            </span>
+                          )}
+                        </p>
                       </div>
                     </div>
 

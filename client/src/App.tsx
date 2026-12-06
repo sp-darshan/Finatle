@@ -31,6 +31,7 @@ import { DEFAULT_ACCOUNTS, getStoredAccounts, saveStoredAccounts } from './types
 import type { AccountItem } from './types/account.types';
 import { apiFetch } from './lib/api';
 import { useGreeting } from './lib/greeting';
+import { getPersonalExpenseAmount } from './lib/formatters';
 
 const VALID_TABS: TabType[] = ['dashboard', 'transactions', 'budgets', 'analytics', 'loans', 'settings'];
 
@@ -645,6 +646,8 @@ export function App() {
               occurredAt: t.occurredAt,
               createdAt: t.createdAt,
               amount: Number(t.amount),
+              ...(typeof t.personalAmount === 'number' ? { personalAmount: Number(t.personalAmount) } : {}),
+              ...(typeof t.splitLentAmount === 'number' ? { splitLentAmount: Number(t.splitLentAmount) } : {}),
               type: t.type,
               accountId: t.accountId || null,
               items: Array.isArray(t.items)
@@ -687,12 +690,21 @@ export function App() {
                 };
               }
 
-              // 3. Check prev local state for existing items or active local data
+              // 3. Check prev local state for existing items or split metadata
               const localTx = prev.find((p) => p.id === t.id);
               if (localTx) {
-                // If local state has receipt line items and incoming server doesn't, preserve items
-                if (Array.isArray(localTx.items) && localTx.items.length > 0 && (!t.items || t.items.length === 0)) {
-                  return { ...t, items: localTx.items };
+                const preservedItems = (Array.isArray(localTx.items) && localTx.items.length > 0 && (!t.items || t.items.length === 0))
+                  ? localTx.items
+                  : t.items;
+                const preservedPersonal = t.personalAmount !== undefined ? t.personalAmount : localTx.personalAmount;
+                const preservedSplitLent = t.splitLentAmount !== undefined ? t.splitLentAmount : localTx.splitLentAmount;
+                if (preservedItems !== t.items || preservedPersonal !== t.personalAmount || preservedSplitLent !== t.splitLentAmount) {
+                  return {
+                    ...t,
+                    items: preservedItems,
+                    ...(preservedPersonal !== undefined ? { personalAmount: preservedPersonal } : {}),
+                    ...(preservedSplitLent !== undefined ? { splitLentAmount: preservedSplitLent } : {}),
+                  };
                 }
               }
               return t;
@@ -1278,6 +1290,12 @@ export function App() {
                   occurredAt: data.transaction?.occurredAt || userShareTransaction.optimisticData.occurredAt,
                   createdAt: data.transaction?.createdAt || userShareTransaction.optimisticData.createdAt,
                   amount: Number(data.transaction?.amount ?? userShareTransaction.optimisticData.amount),
+                  ...(userShareTransaction.optimisticData.personalAmount !== undefined
+                    ? { personalAmount: userShareTransaction.optimisticData.personalAmount }
+                    : {}),
+                  ...(userShareTransaction.optimisticData.splitLentAmount !== undefined
+                    ? { splitLentAmount: userShareTransaction.optimisticData.splitLentAmount }
+                    : {}),
                   type: data.transaction?.type || userShareTransaction.optimisticData.type,
                   accountId: data.transaction?.accountId || txAccountId,
                   items: existingItems,
@@ -2384,8 +2402,9 @@ export function App() {
 
     try {
       if (scanned.mode === 'SPLIT' && scanned.splitDetails) {
-        // 1. Optimistically insert user share transaction
-        if (scanned.splitDetails.userShare > 0) {
+        // 1. Optimistically insert the full bill payment in transactions,
+        // while keeping `personalAmount` as the user's personal share for insights/budgets.
+        if (scanned.amount > 0) {
           const optimisticTx: TransactionItem = {
             id: tempTxId,
             name: scanned.name,
@@ -2393,7 +2412,9 @@ export function App() {
             date: scanDateFormatted,
             occurredAt: scanOccurredAt,
             createdAt: scanCreatedAt,
-            amount: scanned.splitDetails.userShare,
+            amount: scanned.amount,
+            personalAmount: scanned.splitDetails.userShare,
+            splitLentAmount: scanned.splitDetails.lentAmount,
             type: 'EXPENSE',
             accountId: targetAccountId,
             items: scanned.items,
@@ -2404,9 +2425,13 @@ export function App() {
             return updated;
           });
 
+          if (targetAccountId) {
+            setAccounts((prev) => prev.map((a) => (a.aid === targetAccountId || a.id === targetAccountId) ? { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) - Number(scanned.amount) } : a));
+          }
+
           const scanSplitPayload = {
             type: 'EXPENSE' as const,
-            amount: scanned.splitDetails.userShare,
+            amount: scanned.amount,
             description: scanned.name,
             category: scanned.category,
             occurredAt: scanOccurredAt,
@@ -2454,7 +2479,9 @@ export function App() {
                     : scanDateFormatted,
                   occurredAt: data.transaction.occurredAt || scanOccurredAt,
                   createdAt: data.transaction.createdAt || scanCreatedAt,
-                  amount: Number(data.transaction.amount ?? scanned.splitDetails?.userShare),
+                  amount: Number(data.transaction.amount ?? scanned.amount),
+                  personalAmount: scanned.splitDetails?.userShare,
+                  splitLentAmount: scanned.splitDetails?.lentAmount,
                   type: 'EXPENSE',
                   accountId: data.transaction.accountId || targetAccountId,
                   items: data.transaction.items || scanned.items,
@@ -2516,7 +2543,7 @@ export function App() {
                   personName: entry.personName,
                   amount: entry.amount,
                   description: entry.description || `${scanned.name} split`,
-                  lentAt: scanned.date,
+                  lentAt: scanOccurredAt,
                   accountId: targetAccountId,
                   isSplit: true,
                 }),
@@ -2563,6 +2590,7 @@ export function App() {
             status: 'PENDING',
             statusLabel: 'Yet to receive',
             accountId: targetAccountId,
+            isSplit: true,
           };
 
           setLoans((prev) => {
@@ -2581,8 +2609,9 @@ export function App() {
               personName: scanned.splitDetails.personName,
               amount: scanned.splitDetails.lentAmount,
               description: scanned.splitDetails.description,
-              lentAt: scanned.date,
+              lentAt: scanOccurredAt,
               accountId: targetAccountId,
+              isSplit: true,
             }),
           })
             .then(async (res) => {
@@ -2775,7 +2804,13 @@ export function App() {
       .filter((t) => t.type === 'INCOME')
       .reduce((sum, t) => sum + Number(t.amount), 0);
 
+    // Personal expense total for insights/cards (uses personal share on split bills)
     const exp = accountTransactions
+      .filter((t) => t.type === 'EXPENSE')
+      .reduce((sum, t) => sum + getPersonalExpenseAmount(t), 0);
+
+    // Full cash outflow for account balance calculation
+    const cashOutflowExp = accountTransactions
       .filter((t) => t.type === 'EXPENSE')
       .reduce((sum, t) => sum + Number(t.amount), 0);
 
@@ -2825,7 +2860,7 @@ export function App() {
       ? Number(activeAccount.initialBalance || 0)
       : accounts.reduce((sum, a) => sum + Number(a.initialBalance || 0), 0);
 
-    const savings = totalInitialBalance + inc - exp - lentOut;
+    const savings = totalInitialBalance + inc - cashOutflowExp - lentOut;
 
     // Available balance in the current account (all-time true balance: initial balance + all incomes - all expenses - all lent out)
     const allAccountTransactions = selectedAccountId !== 'ALL'
@@ -2898,7 +2933,7 @@ export function App() {
       .filter((t) => t.type === 'EXPENSE')
       .forEach((t) => {
         const cat = (t.category === 'General' || !t.category) ? 'Groceries' : t.category;
-        map[cat] = (map[cat] || 0) + Number(t.amount);
+        map[cat] = (map[cat] || 0) + getPersonalExpenseAmount(t);
       });
 
     const cats: CategoryExpense[] = Object.entries(map).map(([name, amount]) => ({

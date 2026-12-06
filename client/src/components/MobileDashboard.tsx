@@ -16,7 +16,7 @@ import {
 import type { TransactionItem } from './RecentTransactions';
 import { ExpenseDonutChart, type CategoryExpense } from './ExpenseDonutChart';
 import type { LoanItem } from './LoansSettlements';
-import { formatRupee } from '../lib/formatters';
+import { formatRupee, getPersonalExpenseAmount } from '../lib/formatters';
 import {
   BudgetManager,
   type BudgetLimit,
@@ -157,8 +157,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
   }, [transactions, totalIncome]);
 
   const computedExpense = React.useMemo(() => {
-    if (typeof totalExpense === 'number' && totalExpense > 0) return totalExpense;
-    return transactions.filter((t) => t.type === 'EXPENSE').reduce((acc, t) => acc + Number(t.amount), 0);
+    if (typeof totalExpense === 'number') return totalExpense;
+    return transactions.filter((t) => t.type === 'EXPENSE').reduce((acc, t) => acc + getPersonalExpenseAmount(t), 0);
   }, [transactions, totalExpense]);
 
   const totalLent = React.useMemo(() => {
@@ -665,6 +665,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                   const isIncome = t.type === 'INCOME';
                   const cleanName = t.name ? t.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : t.name;
                   const hasItems = Array.isArray(t.items) && t.items.length > 0;
+                  const hasSplit = !isIncome && typeof t.personalAmount === 'number' && t.personalAmount < t.amount;
+                  const hasDetails = hasItems || hasSplit;
 
                   return (
                     <div
@@ -672,19 +674,19 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                       key={t.id}
                     >
                       <div
-                        className={`transaction-row ${hasItems ? 'clickable' : ''}`}
-                        onClick={() => hasItems && setViewingReceiptTx(t)}
-                        title={hasItems ? 'Click to view receipt breakdown' : undefined}
+                        className={`transaction-row ${hasDetails ? 'clickable' : ''}`}
+                        onClick={() => hasDetails && setViewingReceiptTx(t)}
+                        title={hasDetails ? 'Click to view breakdown' : undefined}
                       >
                         <div className="row-left">
                           <CategoryBadge name={cleanName} category={t.category} size={36} />
                           <div className="row-info">
                             <div className="row-title-wrap">
                               <h4>{cleanName}</h4>
-                              {hasItems && (
+                              {hasDetails && (
                                 <span
                                   className="receipt-dot-indicator"
-                                  title="Receipt breakdown available"
+                                  title={hasSplit && !hasItems ? 'Split share details available' : 'Breakdown available'}
                                 />
                               )}
                             </div>
@@ -943,6 +945,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                 const isIncome = t.type === 'INCOME';
                 const cleanName = t.name ? t.name.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : t.name;
                 const hasItems = Array.isArray(t.items) && t.items.length > 0;
+                const hasSplit = !isIncome && typeof t.personalAmount === 'number' && t.personalAmount < t.amount;
+                const hasDetails = hasItems || hasSplit;
 
                 return (
                   <div
@@ -950,19 +954,19 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                     key={t.id}
                   >
                     <div
-                      className={`transaction-row ${hasItems ? 'clickable' : ''}`}
-                      onClick={() => hasItems && setViewingReceiptTx(t)}
-                      title={hasItems ? 'Click to view receipt breakdown' : undefined}
+                      className={`transaction-row ${hasDetails ? 'clickable' : ''}`}
+                      onClick={() => hasDetails && setViewingReceiptTx(t)}
+                      title={hasDetails ? 'Click to view breakdown' : undefined}
                     >
                       <div className="row-left">
                         <CategoryBadge name={cleanName} category={t.category} size={36} />
                         <div className="row-info">
                           <div className="row-title-wrap">
                             <h4>{cleanName}</h4>
-                            {hasItems && (
+                            {hasDetails && (
                               <span
                                 className="receipt-dot-indicator"
-                                title="Receipt breakdown available"
+                                title={hasSplit && !hasItems ? 'Split share details available' : 'Breakdown available'}
                               />
                             )}
                           </div>
@@ -1461,60 +1465,127 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
               </button>
             </div>
 
-            {/* Items List */}
-            <div style={{ marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', padding: '0 0.2rem' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
-                  Itemized Breakdown ({viewingReceiptTx.items?.length || 0})
-                </span>
-                <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
-                  Amount
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '50vh', overflowY: 'auto' }}>
-                {viewingReceiptTx.items?.map((item, idx) => {
-                  const qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
-                  const unitPrice = Number(item.price) || 0;
-                  const finalPrice = Math.round(unitPrice * qty * 100) / 100;
-
-                  return (
-                    <div
-                      key={item.id || idx}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0.65rem 0.75rem',
-                        borderRadius: '10px',
-                        background: 'var(--bg-secondary, #f8fafc)',
-                        border: '1px solid var(--border-subtle, #f1f5f9)',
-                        gap: '0.75rem',
-                      }}
-                    >
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
-                          {item.name}
-                        </div>
-                        <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                          <span style={{ fontWeight: 600, color: '#059669', background: '#ecfdf5', padding: '0.05rem 0.35rem', borderRadius: '4px' }}>
-                            Qty: {item.quantity ?? 1}
-                          </span>
-                          <span>×</span>
-                          <span>{formatRupee(unitPrice)}</span>
-                        </div>
+            {/* Split Share Breakdown (if split transaction) */}
+            {viewingReceiptTx.type === 'EXPENSE' &&
+              typeof viewingReceiptTx.personalAmount === 'number' &&
+              viewingReceiptTx.personalAmount < viewingReceiptTx.amount && (
+              <div style={{ marginBottom: '1rem' }}>
+                <div style={{ marginBottom: '0.5rem', padding: '0 0.2rem' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
+                    Split Bill Summary
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.65rem 0.75rem',
+                      borderRadius: '10px',
+                      background: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.86rem', fontWeight: 700, color: '#065f46' }}>
+                        Your Personal Share
                       </div>
-
-                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                          {formatRupee(finalPrice)}
-                        </div>
+                      <div style={{ fontSize: '0.7rem', color: '#047857' }}>
+                        Counted in Insights, Pie Chart & Budgets
                       </div>
                     </div>
-                  );
-                })}
+                    <div style={{ fontSize: '0.98rem', fontWeight: 800, color: '#059669' }}>
+                      {formatRupee(viewingReceiptTx.personalAmount)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '0.65rem 0.75rem',
+                      borderRadius: '10px',
+                      background: 'var(--bg-secondary, #f8fafc)',
+                      border: '1px solid var(--border-subtle, #f1f5f9)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Friends&apos; Share (Lent)
+                      </div>
+                      <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                        Tracked in Loans & Settlements
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '0.92rem', fontWeight: 700, color: '#0284c7' }}>
+                      {formatRupee(
+                        viewingReceiptTx.splitLentAmount ??
+                          Math.max(0, Math.round((viewingReceiptTx.amount - viewingReceiptTx.personalAmount) * 100) / 100)
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
+
+            {/* Items List */}
+            {Array.isArray(viewingReceiptTx.items) && viewingReceiptTx.items.length > 0 && (
+              <div style={{ marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', padding: '0 0.2rem' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
+                    Itemized Breakdown ({viewingReceiptTx.items.length})
+                  </span>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#64748b' }}>
+                    Amount
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: '50vh', overflowY: 'auto' }}>
+                  {viewingReceiptTx.items.map((item, idx) => {
+                    const qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+                    const unitPrice = Number(item.price) || 0;
+                    const finalPrice = Math.round(unitPrice * qty * 100) / 100;
+
+                    return (
+                      <div
+                        key={item.id || idx}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '0.65rem 0.75rem',
+                          borderRadius: '10px',
+                          background: 'var(--bg-secondary, #f8fafc)',
+                          border: '1px solid var(--border-subtle, #f1f5f9)',
+                          gap: '0.75rem',
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.86rem', fontWeight: 600, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
+                            {item.name}
+                          </div>
+                          <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                            <span style={{ fontWeight: 600, color: '#059669', background: '#ecfdf5', padding: '0.05rem 0.35rem', borderRadius: '4px' }}>
+                              Qty: {item.quantity ?? 1}
+                            </span>
+                            <span>×</span>
+                            <span>{formatRupee(unitPrice)}</span>
+                          </div>
+                        </div>
+
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                            {formatRupee(finalPrice)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Footer Total */}
             <div
@@ -1530,7 +1601,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
               }}
             >
               <span style={{ fontSize: '0.86rem', fontWeight: 700, color: '#166534' }}>
-                Total Amount
+                Total Paid
               </span>
               <span style={{ fontSize: '1.1rem', fontWeight: 800, color: '#15803d' }}>
                 {formatRupee(viewingReceiptTx.amount)}
@@ -1559,7 +1630,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = React.memo(({
                     onEditTransaction(tx);
                   }}
                 >
-                  <PencilEditIcon size={13} /> Edit Breakdown
+                  <PencilEditIcon size={13} />{' '}
+                  {Array.isArray(viewingReceiptTx.items) && viewingReceiptTx.items.length > 0
+                    ? 'Edit Breakdown'
+                    : 'Edit Transaction'}
                 </button>
               )}
               <button
