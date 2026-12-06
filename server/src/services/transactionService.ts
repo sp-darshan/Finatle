@@ -7,6 +7,7 @@ import { BadRequestError, NotFoundError, UnauthorizedError } from '../errors/App
 import { parseAmount, parseQuantity, sanitizeString } from '../utils/parsers';
 import { cacheService } from './cacheService';
 import { FinanceService } from './financeService';
+import { runIdempotent } from '../utils/idempotency';
 
 export class TransactionService {
   /**
@@ -15,6 +16,7 @@ export class TransactionService {
   static async createTransaction(userId: string | undefined, dto: CreateTransactionDto) {
     if (!userId) throw new UnauthorizedError();
 
+    return runIdempotent('tx', userId, dto.clientRequestId, async () => {
     const { type, occurredAt } = dto;
     const amount = parseAmount(dto.amount);
     const description = sanitizeString(dto.description);
@@ -108,6 +110,7 @@ export class TransactionService {
     await cacheService.invalidateUserFinance(userId);
 
     return result;
+    });
   }
 
   /**

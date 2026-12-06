@@ -60,10 +60,12 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
   const [error, setError] = useState('');
 
   const lastInitializedLoanIdRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen || !loan) {
       lastInitializedLoanIdRef.current = null;
+      isSubmittingRef.current = false;
       return;
     }
 
@@ -114,6 +116,7 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     setError('');
 
     const numericAmount = parseFloat(amount);
@@ -131,6 +134,8 @@ export const EditLoanModal: React.FC<EditLoanModalProps> = ({
       setError('Please enter the person or group name');
       return;
     }
+
+    isSubmittingRef.current = true;
 
     const rawPaid = parseFloat(paidAmount) || 0;
     const numericPaid = isNaN(rawPaid) ? 0 : Math.max(0, rawPaid);

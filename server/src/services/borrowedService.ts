@@ -6,6 +6,7 @@ import { FinanceService } from './financeService';
 import { CreateLoanDto, UpdateLoanDto, UpdateLoanStatusDto } from '../types/finance.types';
 import { BadRequestError, UnauthorizedError } from '../errors/AppError';
 import { parseAmount, sanitizeString } from '../utils/parsers';
+import { runIdempotent } from '../utils/idempotency';
 
 /**
  * BorrowedService
@@ -22,6 +23,7 @@ export class BorrowedService {
   static async createBorrowed(userId: string | undefined, dto: CreateLoanDto) {
     if (!userId) throw new UnauthorizedError();
 
+    return runIdempotent('borrowed', userId, dto.clientRequestId, async () => {
     const { personName, description, dueAt, paidAmount, borrowedAt } = dto;
     const amount = parseAmount(dto.amount);
     const sanitizedPerson = sanitizeString(personName);
@@ -78,6 +80,7 @@ export class BorrowedService {
     FinanceService.warmUserFinance(userId).catch(() => {});
 
     return result;
+    });
   }
 
   /**

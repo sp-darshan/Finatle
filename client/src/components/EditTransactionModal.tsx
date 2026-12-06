@@ -62,6 +62,13 @@ const getTodayDateString = () => {
   return `${year}-${month}-${day}`;
 };
 
+const createClientRequestId = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
 export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   isOpen,
   onClose,
@@ -94,6 +101,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isSubmittingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const lastInitializedTxIdRef = useRef<string | null>(null);
@@ -101,6 +109,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   useEffect(() => {
     if (!isOpen || !transaction) {
       lastInitializedTxIdRef.current = null;
+      isSubmittingRef.current = false;
       return;
     }
 
@@ -265,6 +274,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     setError(null);
 
     const parsedAmount = parseFloat(amount);
@@ -293,6 +303,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       : new Date(tYear, tMonth - 1, tDay, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
     const formattedDate = txDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const txDateIso = keepOriginalTimestamp ? (transaction as any).occurredAt : txDateObj.toISOString();
+    const baseReqId = createClientRequestId();
 
     // 1. Standard Expense or Income update
     if (mode === 'EXPENSE' || mode === 'INCOME') {
@@ -316,6 +327,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         }
       }
 
+      isSubmittingRef.current = true;
       const updatedItem: TransactionItem = {
         ...transaction,
         type: mode,
@@ -339,6 +351,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
     // 2. Money Borrowed (Convert to Borrowed Loan)
     if (mode === 'BORROWED') {
+      isSubmittingRef.current = true;
       const person = personName.trim() || 'Lender';
       const subtext = description.trim() || 'Personal loan';
       const apiPayload = {
@@ -348,6 +361,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         dueAt: dueAt || undefined,
         borrowedAt: txDateIso,
         accountId: selectedAccountId || undefined,
+        clientRequestId: baseReqId,
       };
       const optimisticData: LoanItem = {
         id: `temp-loan-${Date.now()}`,
@@ -379,6 +393,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
     // 3. Money Lent to Single Person
     if (mode === 'LENT') {
+      isSubmittingRef.current = true;
       const person = personName.trim() || 'Friend';
       const subtext = description.trim() || 'Money lent';
       const apiPayload = {
@@ -388,6 +403,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         dueAt: dueAt || undefined,
         lentAt: txDateIso,
         accountId: selectedAccountId || undefined,
+        clientRequestId: baseReqId,
       };
       const optimisticData: LoanItem = {
         id: `temp-loan-${Date.now()}`,
@@ -419,6 +435,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
 
     // 4. Split Mode (Equal or Custom)
     if (splitType === 'EQUAL') {
+      isSubmittingRef.current = true;
       const friendsCount = peopleCount - 1;
       const lentEntries: Array<{ apiPayload: any; optimisticData: LoanItem }> = [];
 
@@ -437,6 +454,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             lentAt: txDateIso,
             accountId: selectedAccountId || undefined,
             isSplit: true,
+            clientRequestId: `${baseReqId}-lent-${i}`,
           },
           optimisticData: {
             id: tempId,
@@ -507,6 +525,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         return;
       }
 
+      isSubmittingRef.current = true;
       const itemTitle = description.trim() || resolvedCategory || 'Expense';
       const lentTitle = description.trim() || resolvedCategory || 'Split bill';
 
@@ -519,6 +538,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           lentAt: txDateIso,
           accountId: selectedAccountId || undefined,
           isSplit: true,
+          clientRequestId: `${baseReqId}-lent-${idx}`,
         },
         optimisticData: {
           id: `temp-split-${Date.now()}-${idx}`,

@@ -19,6 +19,7 @@ export interface CreateTransactionDto {
   accountId?: string | null;
   occurredAt?: string | Date;
   items?: CreateTransactionItemDto[];
+  clientRequestId?: string;
 }
 
 export interface UpdateTransactionDto {
@@ -41,6 +42,7 @@ export interface CreateLoanDto {
   borrowedAt?: string | Date | null;
   accountId?: string | null;
   isSplit?: boolean;
+  clientRequestId?: string;
 }
 
 export interface UpdateLoanDto {

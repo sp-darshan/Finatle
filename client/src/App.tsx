@@ -156,11 +156,27 @@ function removePersistentTombstone(kind: 'tx' | 'loan' | 'account' | 'budget', i
 
 interface PendingOperation {
   id: string;
-  type: 'DELETE_TX' | 'DELETE_LOAN' | 'DELETE_ACCOUNT' | 'DELETE_BUDGET';
+  type: 'DELETE_TX' | 'DELETE_LOAN' | 'DELETE_ACCOUNT' | 'DELETE_BUDGET' | 'CREATE_TX' | 'CREATE_LOAN';
   url: string;
   method: 'DELETE' | 'PUT' | 'POST';
   payload?: any;
+  tempId?: string;
+  clientRequestId?: string;
   timestamp: number;
+}
+
+const activePendingReplayIds = new Set<string>();
+let activeFlushPromise: Promise<void> | null = null;
+
+function dedupeById<T extends { id: string }>(list: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of list) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
 }
 
 function getPendingOperations(uid: string): PendingOperation[] {
@@ -326,6 +342,19 @@ export function App() {
   // Ensures local dashboard edits always take precedence over server/cache payloads
   const locallyModifiedTxRef = useRef<Map<string, { tx: TransactionItem; timestamp: number }>>(new Map());
   const tempIdToRealIdMap = useRef<Map<string, string>>(new Map());
+  const pageUnloadingRef = useRef(false);
+
+  useEffect(() => {
+    const markUnloading = () => {
+      pageUnloadingRef.current = true;
+    };
+    window.addEventListener('beforeunload', markUnloading);
+    window.addEventListener('pagehide', markUnloading);
+    return () => {
+      window.removeEventListener('beforeunload', markUnloading);
+      window.removeEventListener('pagehide', markUnloading);
+    };
+  }, []);
 
   const showToast = useCallback((message: string, type: 'error' | 'success' | 'info' = 'error') => {
     if (!message) return;
@@ -341,30 +370,126 @@ export function App() {
     setToast(null);
   }, []);
 
-  // Background sync for interrupted pending operations across page refresh
-  useEffect(() => {
-    if (!token) return;
+  // Flush any interrupted pending operations (including in-transit creates) sequentially with idempotency
+  const flushPendingOperations = useCallback(async (authToken: string) => {
+    if (!authToken) return;
+    if (activeFlushPromise) {
+      await activeFlushPromise;
+      return;
+    }
     const uid = user?.uid || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')!).uid : 'default');
-    const pendingOps = getPendingOperations(uid);
+    const pendingOps = getPendingOperations(uid).filter((op) => !activePendingReplayIds.has(op.id));
     if (pendingOps.length === 0) return;
 
-    pendingOps.forEach(async (op) => {
-      try {
-        await apiFetch(op.url, {
-          method: op.method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: op.payload ? JSON.stringify(op.payload) : undefined,
-        });
-      } catch {
-        // Idempotent / offline - safely ignored
-      } finally {
-        removePendingOperation(uid, op.id);
-      }
+    activeFlushPromise = Promise.all(
+      pendingOps.map(async (op) => {
+        activePendingReplayIds.add(op.id);
+        let shouldRemove = true;
+        try {
+          const res = await apiFetch(op.url, {
+            method: op.method,
+            headers: {
+              Authorization: `Bearer ${authToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: op.payload ? JSON.stringify(op.payload) : undefined,
+            keepalive: true,
+          });
+
+          if (op.type === 'CREATE_TX' && op.tempId) {
+            if (res.ok) {
+              const data = await res.json().catch(() => ({}));
+              if (data.transaction) {
+                const realTxId = data.transaction.tid || data.transaction.id || op.tempId;
+                tempIdToRealIdMap.current.set(op.tempId, realTxId);
+                recentlyAddedTxIdsRef.current.add(realTxId);
+                setTransactions((prev) => {
+                  const existingTemp = prev.find((t) => t.id === op.tempId);
+                  const realItem: TransactionItem = {
+                    id: realTxId,
+                    name: cleanSplitText(data.transaction.description) || existingTemp?.name || data.transaction.category || 'Transaction',
+                    category: (data.transaction.category === 'General' || !data.transaction.category) ? 'Groceries' : data.transaction.category,
+                    date: data.transaction.occurredAt
+                      ? new Date(data.transaction.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                      : (existingTemp?.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })),
+                    occurredAt: data.transaction.occurredAt || existingTemp?.occurredAt,
+                    createdAt: data.transaction.createdAt || existingTemp?.createdAt,
+                    amount: Number(data.transaction.amount ?? existingTemp?.amount ?? 0),
+                    type: data.transaction.type || existingTemp?.type || 'EXPENSE',
+                    accountId: data.transaction.accountId || existingTemp?.accountId || null,
+                    items: Array.isArray(data.transaction.items) && data.transaction.items.length > 0
+                      ? data.transaction.items.map((it: any) => ({
+                          id: it.id,
+                          name: it.name,
+                          price: Number(it.price) || 0,
+                          quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+                        }))
+                      : (existingTemp?.items || []),
+                  };
+                  const replaced = prev.map((t) => (t.id === op.tempId ? realItem : t));
+                  const updated = sortTransactionsDesc(dedupeById(replaced));
+                  localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+                  return updated;
+                });
+              }
+            } else if (res.status >= 400 && res.status < 500) {
+              // Rejected by server validation (e.g. insufficient balance) - drop optimistic placeholder
+              setTransactions((prev) => {
+                const updated = prev.filter((t) => t.id !== op.tempId);
+                localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+                return updated;
+              });
+            } else {
+              shouldRemove = false;
+            }
+          } else if (op.type === 'CREATE_LOAN' && op.tempId) {
+            if (res.ok) {
+              const data = await res.json().catch(() => ({}));
+              if (data.loan) {
+                const realLoanId = data.loan.lid || data.loan.bid || data.loan.id || op.tempId;
+                recentlyAddedLoanIdsRef.current.add(realLoanId);
+                setLoans((prev) => {
+                  const replaced = prev.map((l) => (l.id === op.tempId ? { ...l, id: realLoanId } : l));
+                  const updated = dedupeById(replaced);
+                  localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
+                  return updated;
+                });
+              }
+            } else if (res.status >= 400 && res.status < 500) {
+              setLoans((prev) => {
+                const updated = prev.filter((l) => l.id !== op.tempId);
+                localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
+                return updated;
+              });
+            } else {
+              shouldRemove = false;
+            }
+          }
+        } catch {
+          // Network failure or offline: keep CREATE_* ops queued for retry on next online load unless unloading
+          if (op.type === 'CREATE_TX' || op.type === 'CREATE_LOAN') {
+            shouldRemove = false;
+          }
+        } finally {
+          activePendingReplayIds.delete(op.id);
+          if (shouldRemove && !pageUnloadingRef.current) {
+            removePendingOperation(uid, op.id);
+          }
+        }
+      })
+    ).then(() => undefined).finally(() => {
+      activeFlushPromise = null;
     });
-  }, [token, user?.uid]);
+
+    await activeFlushPromise;
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (!token) return;
+    flushPendingOperations(token).finally(() => {
+      fetchUserData(token);
+    });
+  }, [token, flushPendingOperations]);
 
   // Auto detect mobile window size efficiently
   useEffect(() => {
@@ -433,8 +558,7 @@ export function App() {
       return;
     }
 
-    // Immediately trigger financial data fetch for cached session
-    fetchUserData(savedToken);
+    // Session verification (financial data is fetched after pending op flush in the token effect)
 
     apiFetch('/api/auth/me', {
       headers: { Authorization: `Bearer ${savedToken}` },
@@ -484,6 +608,9 @@ export function App() {
   }, [showToast]);
 
   const fetchUserData = async (authToken: string, refreshLoans = true) => {
+    if (activeFlushPromise) {
+      await activeFlushPromise;
+    }
     const refreshRequest = ++refreshRequestRef.current;
     try {
       const summaryRes = await apiFetch('/api/finance/summary', {
@@ -533,9 +660,12 @@ export function App() {
           setTransactions((prev) => {
             const serverIds = new Set(mapped.map((t) => t.id));
             serverIds.forEach((id) => recentlyAddedTxIdsRef.current.delete(id));
+            const activePendingOpIds = new Set(getPendingOperations(uid).map((op) => op.id));
 
+            // Only keep optimistic temp items that are actively in-flight in this session or queued for replay;
+            // stale/orphaned temp- entries from prior sessions are purged so they never duplicate DB rows.
             const pendingOptimistic = prev.filter((t) => 
-              (t.id.startsWith('temp-') || recentlyAddedTxIdsRef.current.has(t.id)) && 
+              (recentlyAddedTxIdsRef.current.has(t.id) || activePendingOpIds.has(t.id)) && 
               !txTombstones.has(t.id) && 
               !pendingDeletedTxIdsRef.current.has(t.id)
             );
@@ -567,14 +697,18 @@ export function App() {
               }
               return t;
             });
-            const merged = sortTransactionsDesc([...pendingOptimistic.filter((p) => !serverIds.has(p.id)), ...serverMappedWithPendingEdits]);
+            const merged = sortTransactionsDesc(dedupeById([
+              ...pendingOptimistic.filter((p) => !serverIds.has(p.id) && !serverIds.has(tempIdToRealIdMap.current.get(p.id) || '')),
+              ...serverMappedWithPendingEdits,
+            ]));
             localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(merged));
             return merged;
           });
         } else {
           setTransactions((prev) => {
+            const activePendingOpIds = new Set(getPendingOperations(uid).map((op) => op.id));
             const pendingOptimistic = prev.filter((t) => 
-              (t.id.startsWith('temp-') || recentlyAddedTxIdsRef.current.has(t.id)) && 
+              (recentlyAddedTxIdsRef.current.has(t.id) || activePendingOpIds.has(t.id)) && 
               !txTombstones.has(t.id) && 
               !pendingDeletedTxIdsRef.current.has(t.id)
             );
@@ -664,14 +798,15 @@ export function App() {
             const prevMap = new Map(prev.map((l) => [l.id, l]));
             const serverIds = new Set(mappedLoans.map((l) => l.id));
             serverIds.forEach((id) => recentlyAddedLoanIdsRef.current.delete(id));
+            const activePendingOpIds = new Set(getPendingOperations(uid).map((op) => op.id));
 
             const pendingOptimistic = prev.filter((l) => 
-              (l.id.startsWith('temp-') || recentlyAddedLoanIdsRef.current.has(l.id)) && 
+              (recentlyAddedLoanIdsRef.current.has(l.id) || activePendingOpIds.has(l.id)) && 
               !loanTombstones.has(l.id) && 
               !pendingDeletedLoanIdsRef.current.has(l.id)
             );
             const defaultAcc = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid || null;
-            const merged = [
+            const merged = dedupeById([
               ...pendingOptimistic.filter((p) => !serverIds.has(p.id)),
               ...mappedLoans.map((ml) => {
                 const existing = prevMap.get(ml.id);
@@ -681,7 +816,7 @@ export function App() {
                   accountId: ml.accountId || existing?.accountId || defaultAcc,
                 };
               }),
-            ];
+            ]);
 
             // Ensure chronological ordering (most recent first) across both lent and borrowed
             merged.sort((a, b) => {
@@ -1101,18 +1236,37 @@ export function App() {
         }
 
         if (token) {
+          const splitTxPayload = {
+            ...userShareTransaction.apiPayload,
+            clientRequestId: userShareTransaction.apiPayload?.clientRequestId || `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          };
+          recentlyAddedTxIdsRef.current.add(optWithAccount.id);
+          addPendingOperation(uid, {
+            id: optWithAccount.id,
+            type: 'CREATE_TX',
+            url: '/api/finance/transactions',
+            method: 'POST',
+            payload: splitTxPayload,
+            tempId: optWithAccount.id,
+            clientRequestId: splitTxPayload.clientRequestId,
+            timestamp: Date.now(),
+          });
           apiFetch('/api/finance/transactions', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify(userShareTransaction.apiPayload),
+            body: JSON.stringify(splitTxPayload),
+            keepalive: true,
           })
             .then(async (res) => {
               if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
                 throw new Error(errData.message || errData.error || 'Failed to save transaction');
               }
+              removePendingOperation(uid, optWithAccount.id);
               const data = await res.json();
               const realTxId = data.transaction?.tid || data.transaction?.id || userShareTransaction.optimisticData.id;
+              tempIdToRealIdMap.current.set(optWithAccount.id, realTxId);
+              recentlyAddedTxIdsRef.current.add(realTxId);
               setTransactions((prev) => {
                 const currentTx = prev.find((t) => t.id === userShareTransaction.optimisticData.id);
                 const existingItems = currentTx?.items || userShareTransaction.optimisticData.items || [];
@@ -1128,13 +1282,16 @@ export function App() {
                   accountId: data.transaction?.accountId || txAccountId,
                   items: existingItems,
                 };
-                const updated = sortTransactionsDesc(prev.map((t) => (t.id === userShareTransaction.optimisticData.id ? realItem : t)));
+                const updated = sortTransactionsDesc(dedupeById(prev.map((t) => (t.id === userShareTransaction.optimisticData.id ? realItem : t))));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
               fetchUserData(token, false);
             })
             .catch((err) => {
+              if (pageUnloadingRef.current) return;
+              removePendingOperation(uid, optWithAccount.id);
+              recentlyAddedTxIdsRef.current.delete(optWithAccount.id);
               console.error('[Optimistic] Split user share transaction failed:', err);
               setTransactions((prev) => {
                 const updated = prev.filter((t) => t.id !== userShareTransaction.optimisticData.id);
@@ -1235,19 +1392,35 @@ export function App() {
       }
 
       if (token && apiPayload) {
+        const txPayload = {
+          ...apiPayload,
+          clientRequestId: apiPayload.clientRequestId || `tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        };
+        addPendingOperation(uid, {
+          id: optimisticData.id,
+          type: 'CREATE_TX',
+          url: '/api/finance/transactions',
+          method: 'POST',
+          payload: txPayload,
+          tempId: optimisticData.id,
+          clientRequestId: txPayload.clientRequestId,
+          timestamp: Date.now(),
+        });
         apiFetch('/api/finance/transactions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(apiPayload),
+          body: JSON.stringify(txPayload),
+          keepalive: true,
         })
           .then(async (res) => {
             if (!res.ok) {
               const errData = await res.json().catch(() => ({}));
               throw new Error(errData.message || errData.error || 'Unable to save transaction.');
             }
+            removePendingOperation(uid, optimisticData.id);
             const data = await res.json();
             if (data.transaction) {
               const realTxId = data.transaction.tid || data.transaction.id || optimisticData.id;
@@ -1304,7 +1477,7 @@ export function App() {
                   }).catch(() => {});
                 }
 
-                const updated = sortTransactionsDesc(prev.map((t) => (t.id === optimisticData.id ? realItem : t)));
+                const updated = sortTransactionsDesc(dedupeById(prev.map((t) => (t.id === optimisticData.id ? realItem : t))));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1312,6 +1485,8 @@ export function App() {
             fetchUserData(token, false);
           })
           .catch((err) => {
+            if (pageUnloadingRef.current) return;
+            removePendingOperation(uid, optimisticData.id);
             console.error('[Optimistic] Add transaction failed, reverting:', err);
             recentlyAddedTxIdsRef.current.delete(optimisticData.id);
             setTransactions((prev) => {
@@ -1344,19 +1519,35 @@ export function App() {
 
       if (token && apiPayload) {
         const endpoint = kind === 'borrowed' ? '/api/finance/borrowed' : '/api/finance/lent';
+        const loanPayload = {
+          ...apiPayload,
+          clientRequestId: apiPayload.clientRequestId || `loan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        };
+        addPendingOperation(uid, {
+          id: optimisticData.id,
+          type: 'CREATE_LOAN',
+          url: endpoint,
+          method: 'POST',
+          payload: loanPayload,
+          tempId: optimisticData.id,
+          clientRequestId: loanPayload.clientRequestId,
+          timestamp: Date.now(),
+        });
         apiFetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify(apiPayload),
+          body: JSON.stringify(loanPayload),
+          keepalive: true,
         })
           .then(async (res) => {
             if (!res.ok) {
               const errData = await res.json().catch(() => ({}));
               throw new Error(errData.message || errData.error || 'Unable to save loan.');
             }
+            removePendingOperation(uid, optimisticData.id);
             const data = await res.json();
             if (data.loan) {
               const realLoanId = data.loan.lid || data.loan.bid || data.loan.id || optimisticData.id;
@@ -1377,7 +1568,7 @@ export function App() {
                 accountId: data.loan.accountId || (optimisticData as any).accountId || fallbackAcc,
               };
               setLoans((prev) => {
-                const updated = prev.map((l) => (l.id === optimisticData.id ? realItem : l));
+                const updated = dedupeById(prev.map((l) => (l.id === optimisticData.id ? realItem : l)));
                 localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -1385,6 +1576,8 @@ export function App() {
             fetchUserData(token, false);
           })
           .catch((err) => {
+            if (pageUnloadingRef.current) return;
+            removePendingOperation(uid, optimisticData.id);
             console.error('[Optimistic] Add loan failed, reverting:', err);
             recentlyAddedLoanIdsRef.current.delete(optimisticData.id);
             setLoans((prev) => {
@@ -2211,30 +2404,47 @@ export function App() {
             return updated;
           });
 
+          const scanSplitPayload = {
+            type: 'EXPENSE' as const,
+            amount: scanned.splitDetails.userShare,
+            description: scanned.name,
+            category: scanned.category,
+            occurredAt: scanOccurredAt,
+            accountId: targetAccountId,
+            items: scanned.items,
+            clientRequestId: scanned.clientRequestId ? `${scanned.clientRequestId}-tx` : `scan-tx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          };
+          recentlyAddedTxIdsRef.current.add(tempTxId);
+          addPendingOperation(uid, {
+            id: tempTxId,
+            type: 'CREATE_TX',
+            url: '/api/finance/transactions',
+            method: 'POST',
+            payload: scanSplitPayload,
+            tempId: tempTxId,
+            clientRequestId: scanSplitPayload.clientRequestId,
+            timestamp: Date.now(),
+          });
           apiFetch('/api/finance/transactions', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify({
-              type: 'EXPENSE',
-              amount: scanned.splitDetails.userShare,
-              description: scanned.name,
-              category: scanned.category,
-              occurredAt: scanOccurredAt,
-              accountId: targetAccountId,
-              items: scanned.items,
-            }),
+            body: JSON.stringify(scanSplitPayload),
+            keepalive: true,
           })
             .then(async (res) => {
               if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
                 throw new Error(errData.message || 'Insufficient balance for this transaction.');
               }
+              removePendingOperation(uid, tempTxId);
               const data = await res.json();
               if (data.transaction) {
                 const realTxId = data.transaction.tid || data.transaction.id || tempTxId;
+                tempIdToRealIdMap.current.set(tempTxId, realTxId);
+                recentlyAddedTxIdsRef.current.add(realTxId);
                 const realItem: TransactionItem = {
                   id: realTxId,
                   name: data.transaction.description || scanned.name,
@@ -2250,7 +2460,7 @@ export function App() {
                   items: data.transaction.items || scanned.items,
                 };
                 setTransactions((prev) => {
-                  const updated = sortTransactionsDesc(prev.map((t) => (t.id === tempTxId ? realItem : t)));
+                  const updated = sortTransactionsDesc(dedupeById(prev.map((t) => (t.id === tempTxId ? realItem : t))));
                   localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                   return updated;
                 });
@@ -2258,6 +2468,9 @@ export function App() {
               fetchUserData(token, false);
             })
             .catch((err) => {
+              if (pageUnloadingRef.current) return;
+              removePendingOperation(uid, tempTxId);
+              recentlyAddedTxIdsRef.current.delete(tempTxId);
               console.error('[Optimistic] Scanned user share sync failed:', err);
               setTransactions((prev) => {
                 const updated = prev.filter((t) => t.id !== tempTxId);
@@ -2433,31 +2646,48 @@ export function App() {
           return updated;
         });
 
-        // Fire network write in background
+        // Fire network write in background with idempotency + in-transit persistence
+        const directScanPayload = {
+          type: directType,
+          amount: scanned.amount,
+          description: scanned.name,
+          category: scanned.category,
+          occurredAt: scanOccurredAt,
+          accountId: targetAccountId,
+          items: scanned.items,
+          clientRequestId: scanned.clientRequestId || `scan-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        };
+        recentlyAddedTxIdsRef.current.add(tempTxId);
+        addPendingOperation(uid, {
+          id: tempTxId,
+          type: 'CREATE_TX',
+          url: '/api/finance/transactions',
+          method: 'POST',
+          payload: directScanPayload,
+          tempId: tempTxId,
+          clientRequestId: directScanPayload.clientRequestId,
+          timestamp: Date.now(),
+        });
         apiFetch('/api/finance/transactions', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({
-            type: directType,
-            amount: scanned.amount,
-            description: scanned.name,
-            category: scanned.category,
-            occurredAt: scanOccurredAt,
-            accountId: targetAccountId,
-            items: scanned.items,
-          }),
+          body: JSON.stringify(directScanPayload),
+          keepalive: true,
         })
           .then(async (res) => {
             if (!res.ok) {
               const errData = await res.json().catch(() => ({}));
               throw new Error(errData.message || 'Insufficient balance for this transaction.');
             }
+            removePendingOperation(uid, tempTxId);
             const data = await res.json();
             if (data.transaction) {
               const realTxId = data.transaction.tid || data.transaction.id || tempTxId;
+              tempIdToRealIdMap.current.set(tempTxId, realTxId);
+              recentlyAddedTxIdsRef.current.add(realTxId);
               const realItem: TransactionItem = {
                 id: realTxId,
                 name: data.transaction.description || scanned.name,
@@ -2473,7 +2703,7 @@ export function App() {
                 items: data.transaction.items || scanned.items,
               };
               setTransactions((prev) => {
-                const updated = sortTransactionsDesc(prev.map((t) => (t.id === tempTxId ? realItem : t)));
+                const updated = sortTransactionsDesc(dedupeById(prev.map((t) => (t.id === tempTxId ? realItem : t))));
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
@@ -2481,6 +2711,9 @@ export function App() {
             fetchUserData(token, false);
           })
           .catch((err) => {
+            if (pageUnloadingRef.current) return;
+            removePendingOperation(uid, tempTxId);
+            recentlyAddedTxIdsRef.current.delete(tempTxId);
             console.error('[Optimistic] Scanned direct transaction failed:', err);
             setTransactions((prev) => {
               const updated = prev.filter((t) => t.id !== tempTxId);

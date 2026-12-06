@@ -20,6 +20,7 @@ export interface ScannedBillPayload {
   amount: number;
   date?: string;
   occurredAt?: string;
+  clientRequestId?: string;
   accountId?: string;
   items?: Array<{ id?: string; name: string; price: number; quantity?: number }>;
   splitDetails?: {
@@ -57,6 +58,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
   const [scanStatus, setScanStatus] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const isSpecificAccount = Boolean(selectedAccountId && selectedAccountId !== 'ALL');
   const [modalAccountId, setModalAccountId] = useState<string>(() => {
@@ -358,6 +360,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
 
   // Submit Handler
   const handleConfirm = async () => {
+    if (isSubmittingRef.current) return;
     if (!merchantName.trim()) {
       setError('Please provide a merchant or expense description.');
       return;
@@ -373,6 +376,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setError(null);
     setSubmitting(true);
 
@@ -409,6 +413,10 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
         : new Date(bYear, bMonth - 1, bDay, now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
       const billOccurredIso = billDateObj.toISOString();
 
+      const reqId = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : `scan-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
       if (recordMode === 'SPLIT') {
         if (splitType === 'CUSTOM') {
           const validPeople = customPeople
@@ -438,6 +446,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             amount: parsedTotal,
             date: billDate,
             occurredAt: billOccurredIso,
+            clientRequestId: reqId,
             accountId: effectiveAccountId || undefined,
             items: validItems,
             splitDetails: {
@@ -463,6 +472,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
             amount: parsedTotal,
             date: billDate,
             occurredAt: billOccurredIso,
+            clientRequestId: reqId,
             accountId: effectiveAccountId || undefined,
             items: validItems,
             splitDetails: {
@@ -483,6 +493,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
           amount: parsedTotal,
           date: billDate,
           occurredAt: billOccurredIso,
+          clientRequestId: reqId,
           accountId: effectiveAccountId || undefined,
           items: validItems,
         });
@@ -492,6 +503,7 @@ export const BillScannerModal: React.FC<BillScannerModalProps> = ({
     } catch (err: any) {
       setError(err.message || 'Failed to save scanned bill.');
     } finally {
+      isSubmittingRef.current = false;
       setSubmitting(false);
     }
   };

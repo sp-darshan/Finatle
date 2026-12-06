@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CategoryPicker } from './CategoryPicker';
 import { LuX, LuUsers, LuPenLine, LuPlus, LuMinus, LuTrash2, LuUser, LuWallet } from 'react-icons/lu';
 import { formatRupee } from '../lib/formatters';
@@ -19,6 +19,13 @@ const getTodayDateString = () => {
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+};
+
+const createClientRequestId = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 interface AddRecordModalProps {
@@ -65,6 +72,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
   ]);
   
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -81,6 +90,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
   // Synchronously reset & align state when modal opens or initialKind changes
   if (isOpen !== prevIsOpen) {
     setPrevIsOpen(isOpen);
+    isSubmittingRef.current = false;
+    setSubmitting(false);
     if (isOpen) {
       setKind(initialKind);
       setAmount('');
@@ -174,6 +185,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     setError('');
 
     if (isNaN(numericAmount) || numericAmount <= 0) {
@@ -197,8 +209,11 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
     const dateIso = localDateObj.toISOString();
     const createdIso = now.toISOString();
     const formattedDisplayDate = localDateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    const baseReqId = createClientRequestId();
 
     if (kind === 'expense' || kind === 'income') {
+      isSubmittingRef.current = true;
+      setSubmitting(true);
       const apiPayload = {
         type: kind === 'income' ? 'INCOME' : 'EXPENSE',
         amount: numericAmount,
@@ -206,6 +221,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         category: selectedCategory,
         accountId: effectiveAccountId || undefined,
         occurredAt: dateIso,
+        clientRequestId: baseReqId,
       };
 
       const optimisticData = {
@@ -226,6 +242,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         optimisticData,
       });
     } else if (kind === 'lent' || kind === 'borrowed') {
+      isSubmittingRef.current = true;
+      setSubmitting(true);
       const person = personName.trim() || (kind === 'lent' ? 'Friend' : 'Lender');
       
       const apiPayload = {
@@ -234,6 +252,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         description: title.trim() || undefined,
         dueAt: dueAt || undefined,
         accountId: effectiveAccountId || undefined,
+        clientRequestId: baseReqId,
         ...(kind === 'lent' ? { lentAt: dateIso } : { borrowedAt: dateIso }),
       };
 
@@ -259,6 +278,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
       });
     } else if (kind === 'split') {
       if (splitType === 'EQUAL') {
+        isSubmittingRef.current = true;
+        setSubmitting(true);
         const friendsCount = count - 1;
         const lentEntries = [];
 
@@ -277,6 +298,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               lentAt: dateIso,
               accountId: effectiveAccountId || undefined,
               isSplit: true,
+              clientRequestId: `${baseReqId}-lent-${i}`,
             },
             optimisticData: {
               id: tempId,
@@ -305,6 +327,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             category: selectedCategory,
             accountId: effectiveAccountId || undefined,
             occurredAt: dateIso,
+            clientRequestId: `${baseReqId}-tx`,
           },
           optimisticData: {
             id: `temp-t-${Date.now()}`,
@@ -346,6 +369,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
           return;
         }
 
+        isSubmittingRef.current = true;
+        setSubmitting(true);
         const itemTitle = title.trim() || selectedCategory || 'Expense';
         const lentTitle = title.trim() || selectedCategory || 'Split bill';
 
@@ -360,6 +385,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
               lentAt: dateIso,
               accountId: effectiveAccountId || undefined,
               isSplit: true,
+              clientRequestId: `${baseReqId}-lent-${idx}`,
             },
             optimisticData: {
               id: tempId,
@@ -388,6 +414,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             category: selectedCategory,
             accountId: effectiveAccountId || undefined,
             occurredAt: dateIso,
+            clientRequestId: `${baseReqId}-tx`,
           },
           optimisticData: {
             id: `temp-t-${Date.now()}`,
@@ -1010,8 +1037,11 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
           <button
             type="submit"
             className="btn-submit-primary"
+            disabled={submitting}
           >
-            {kind === 'split'
+            {submitting
+              ? 'Saving...'
+              : kind === 'split'
               ? `Save Split (${splitType === 'EQUAL' ? count : customPeople.length + 1} People)`
               : `Save ${kind.charAt(0).toUpperCase() + kind.slice(1)}`}
           </button>
