@@ -18,6 +18,8 @@ export interface TransactionItem {
   amount: number;
   personalAmount?: number;
   splitLentAmount?: number;
+  /** Set on repayments of borrowed money: the part that counts as spending */
+  expenseAmount?: number;
   type: 'INCOME' | 'EXPENSE';
   accountId?: string | null;
   items?: TransactionBreakdownItem[];

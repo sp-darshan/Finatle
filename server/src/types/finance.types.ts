@@ -1,10 +1,5 @@
 import { TransactionType, LoanStatus } from '@prisma/client';
 
-export interface FinancialState {
-  netSavings: number;
-  actualBalance: number;
-}
-
 export interface CreateTransactionItemDto {
   name: string;
   price: number | string;
@@ -42,6 +37,19 @@ export interface CreateLoanDto {
   borrowedAt?: string | Date | null;
   accountId?: string | null;
   isSplit?: boolean;
+  /** For borrowed: the lender paid for this directly, so it is recorded as an expense as well */
+  expense?: { description?: string | null; category?: string | null };
+  clientRequestId?: string;
+}
+
+export interface ConvertTransactionDto {
+  to: 'lent' | 'borrowed' | 'split';
+  /** For lent and borrowed: the loan that replaces the transaction */
+  loan?: Partial<CreateLoanDto>;
+  /** For split: changes to the transaction, which keeps the full bill amount */
+  transaction?: UpdateTransactionDto;
+  /** For split: each friend's share */
+  lent?: CreateLoanDto[];
   clientRequestId?: string;
 }
 

@@ -1,7 +1,7 @@
-import { prisma } from '../config/db';
 import { UnauthorizedError, BadRequestError, NotFoundError } from '../errors/AppError';
-import { cacheService } from './cacheService';
-import { FinanceService } from './financeService';
+import { cacheKeys, cacheService } from './cacheService';
+import { FinanceService, presentAccount } from './financeService';
+import { LedgerService } from './ledgerService';
 
 export interface CreateAccountPayload {
   name: string;
@@ -17,11 +17,26 @@ export interface UpdateAccountPayload {
   name?: string;
   type?: 'CASH' | 'BANK' | 'WALLET' | 'SAVINGS' | 'OTHER';
   initialBalance?: number | string;
-  balance?: number | string;
   accountNumber?: string;
   institution?: string;
   color?: string;
   isDefault?: boolean;
+}
+
+const ACCOUNT_TYPES = ['CASH', 'BANK', 'WALLET', 'SAVINGS', 'OTHER'];
+
+function parseOpeningBalance(value: unknown): number {
+  const balance = Math.round(Number(value || 0) * 100) / 100;
+  if (!Number.isFinite(balance) || Math.abs(balance) >= 1e12) {
+    throw new BadRequestError('Opening balance is not a valid amount.');
+  }
+  return balance;
+}
+
+function checkType(type: unknown) {
+  if (type !== undefined && !ACCOUNT_TYPES.includes(type as string)) {
+    throw new BadRequestError(`Account type must be one of ${ACCOUNT_TYPES.join(', ')}.`);
+  }
 }
 
 export class AccountService {
@@ -31,107 +46,18 @@ export class AccountService {
   static async getAccounts(userId?: string) {
     if (!userId) throw new UnauthorizedError();
 
-    const cacheKey = `accounts:${userId}`;
+    const cacheKey = cacheKeys.accounts(userId);
     const cached = await cacheService.get<any[]>(cacheKey);
     if (cached) return cached;
+    const version = cacheService.getUserVersion(userId);
 
-    const [accounts, txs, lents, borroweds] = await Promise.all([
-      prisma.account.findMany({
-        where: { uid: userId },
-        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-      }),
-      prisma.transaction.findMany({
-        where: { uid: userId },
-        select: { accountId: true, type: true, amount: true, category: true, description: true },
-      }),
-      prisma.moneyLent.findMany({
-        where: { uid: userId },
-        select: { accountId: true, amount: true, paidAmount: true, status: true, isSplit: true, personName: true },
-      }),
-      prisma.moneyBorrowed.findMany({
-        where: { uid: userId },
-        select: { accountId: true, amount: true, paidAmount: true, status: true, personName: true },
-      }),
-    ]);
-
-    let userAccounts = accounts;
-
-    // Auto-seed default cash account if the user has none
-    if (userAccounts.length === 0) {
-      const defaultAcc = await prisma.account.create({
-        data: {
-          uid: userId,
-          name: 'Cash',
-          type: 'CASH',
-          balance: 0,
-          initialBalance: 0,
-          color: '#10b981',
-          isDefault: true,
-        },
-      });
-      userAccounts = [defaultAcc];
+    let { accounts } = await LedgerService.load(userId);
+    if (accounts.length === 0) {
+      accounts = await FinanceService.createFirstAccount(userId);
     }
 
-    const result = userAccounts.map((acc) => {
-      const accTxs = txs.filter((t) => t.accountId === acc.aid);
-      const accLent = lents.filter((l) => l.accountId === acc.aid);
-      const accBorrowed = borroweds.filter((b) => b.accountId === acc.aid);
-
-      const txNet = accTxs.reduce(
-        (sum, t) => sum + (t.type === 'INCOME' ? Number(t.amount) : -Number(t.amount)),
-        0
-      );
-      const paidBackTxNames = new Set(
-        accTxs
-          .filter((t: any) => t.category && t.category.toLowerCase().includes('paid back'))
-          .map((t: any) => (t.description || '').trim().toLowerCase())
-      );
-      const paidBackBorrowedNames = new Set(
-        accTxs
-          .filter((t: any) => t.type === 'EXPENSE' && (t.category === 'Other' || (t.category && t.category.toLowerCase().includes('paid back'))))
-          .map((t: any) => (t.description || '').trim().toLowerCase())
-      );
-
-      const lentOutstanding = accLent
-        .filter((l: any) => !l.isSplit)
-        .reduce((sum, l) => {
-          const amt = Number(l.amount);
-          const paid = Number(l.paidAmount || (l.status === 'PAID' ? amt : 0));
-          const personKey = (l.personName || '').trim().toLowerCase();
-          if (l.status === 'PAID' && personKey && paidBackTxNames.has(personKey)) {
-            return sum + amt;
-          }
-          return sum + Math.max(0, amt - paid);
-        }, 0);
-      const borrowedOutstanding = accBorrowed.reduce((sum, b) => {
-        const amt = Number(b.amount);
-        const paid = Number(b.paidAmount || (b.status === 'PAID' ? amt : 0));
-        const personKey = (b.personName || '').trim().toLowerCase();
-        if (b.status === 'PAID' && personKey && paidBackBorrowedNames.has(personKey)) {
-          return sum + amt;
-        }
-        return sum + Math.max(0, amt - paid);
-      }, 0);
-
-      const realTimeBalance = Number(acc.initialBalance || 0) + txNet - lentOutstanding + borrowedOutstanding;
-
-      return {
-        id: acc.aid,
-        aid: acc.aid,
-        name: acc.name,
-        type: acc.type,
-        balance: realTimeBalance,
-        initialBalance: Number(acc.initialBalance || 0),
-        accountNumber: acc.accountNumber || undefined,
-        institution: acc.institution || undefined,
-        color: acc.color || '#10b981',
-        isDefault: acc.isDefault,
-        createdAt: acc.createdAt.toISOString(),
-        updatedAt: acc.updatedAt.toISOString(),
-      };
-    });
-
-    await cacheService.set(cacheKey, result, 60);
+    const result = accounts.map(presentAccount);
+    await cacheService.setIfCurrent(userId, version, cacheKey, result, 60);
     return result;
   }
 
@@ -143,48 +69,34 @@ export class AccountService {
     if (!payload?.name?.trim()) {
       throw new BadRequestError('Account name is required.');
     }
+    checkType(payload.type);
+    const openingBalance = parseOpeningBalance(payload.initialBalance);
 
-    const initialBal = Number(payload.initialBalance || 0);
-    const balance = isNaN(initialBal) ? 0 : initialBal;
-
-    // If marked as default, clear any existing default flag for this user
-    if (payload.isDefault) {
-      await prisma.account.updateMany({
-        where: { uid: userId, isDefault: true },
-        data: { isDefault: false },
-      });
-    }
-
-    const newAccount = await prisma.account.create({
-      data: {
-        uid: userId,
-        name: payload.name.trim(),
-        type: (payload.type as any) || 'BANK',
-        balance: balance,
-        initialBalance: balance,
-        accountNumber: payload.accountNumber?.trim() || null,
-        institution: payload.institution?.trim() || null,
-        color: payload.color || '#3b82f6',
-        isDefault: Boolean(payload.isDefault),
+    const { value } = await LedgerService.change(
+      userId,
+      async (tx) => {
+        // If marked as default, clear any existing default flag for this user
+        if (payload.isDefault) {
+          await tx.account.updateMany({ where: { uid: userId, isDefault: true }, data: { isDefault: false } });
+        }
+        return await tx.account.create({
+          data: {
+            uid: userId,
+            name: payload.name.trim(),
+            type: payload.type || 'BANK',
+            balance: openingBalance,
+            initialBalance: openingBalance,
+            accountNumber: payload.accountNumber?.trim() || null,
+            institution: payload.institution?.trim() || null,
+            color: payload.color || '#3b82f6',
+            isDefault: Boolean(payload.isDefault),
+          },
+        });
       },
-    });
+      { allowNegative: true }
+    );
 
-    await this.invalidateUserAccountCache(userId);
-
-    return {
-      id: newAccount.aid,
-      aid: newAccount.aid,
-      name: newAccount.name,
-      type: newAccount.type,
-      balance: Number(newAccount.balance),
-      initialBalance: Number(newAccount.initialBalance),
-      accountNumber: newAccount.accountNumber || undefined,
-      institution: newAccount.institution || undefined,
-      color: newAccount.color || '#3b82f6',
-      isDefault: newAccount.isDefault,
-      createdAt: newAccount.createdAt.toISOString(),
-      updatedAt: newAccount.updatedAt.toISOString(),
-    };
+    return presentAccount(value);
   }
 
   /**
@@ -193,111 +105,75 @@ export class AccountService {
   static async updateAccount(userId?: string, accountId?: string, payload?: UpdateAccountPayload) {
     if (!userId) throw new UnauthorizedError();
     if (!accountId) throw new BadRequestError('Account ID is required.');
+    checkType(payload?.type);
 
-    const existing = await prisma.account.findFirst({
-      where: { aid: accountId, uid: userId },
-    });
-    if (!existing) throw new NotFoundError('Account not found.');
+    const { accounts } = await LedgerService.change(
+      userId,
+      async (tx) => {
+        const existing = await tx.account.findFirst({ where: { aid: accountId, uid: userId } });
+        if (!existing) throw new NotFoundError('Account not found.');
 
-    if (payload?.isDefault) {
-      await prisma.account.updateMany({
-        where: { uid: userId, isDefault: true, aid: { not: accountId } },
-        data: { isDefault: false },
-      });
-    }
+        if (payload?.isDefault) {
+          await tx.account.updateMany({
+            where: { uid: userId, isDefault: true, aid: { not: accountId } },
+            data: { isDefault: false },
+          });
+        }
 
-    const updateData: any = {};
-    if (payload?.name !== undefined) updateData.name = payload.name.trim();
-    if (payload?.type !== undefined) updateData.type = payload.type;
-    if (payload?.accountNumber !== undefined) updateData.accountNumber = payload.accountNumber?.trim() || null;
-    if (payload?.institution !== undefined) updateData.institution = payload.institution?.trim() || null;
-    if (payload?.color !== undefined) updateData.color = payload.color;
-    if (payload?.isDefault !== undefined) updateData.isDefault = Boolean(payload.isDefault);
+        await tx.account.update({
+          where: { aid: accountId },
+          data: {
+            name: payload?.name?.trim() || undefined,
+            type: payload?.type,
+            color: payload?.color,
+            ...(payload?.accountNumber !== undefined ? { accountNumber: payload.accountNumber?.trim() || null } : {}),
+            ...(payload?.institution !== undefined ? { institution: payload.institution?.trim() || null } : {}),
+            ...(payload?.isDefault !== undefined ? { isDefault: Boolean(payload.isDefault) } : {}),
+            ...(payload?.initialBalance !== undefined
+              ? { initialBalance: parseOpeningBalance(payload.initialBalance) }
+              : {}),
+          },
+        });
+      },
+      // An opening balance is a statement of fact, so correcting it is never refused
+      { allowNegative: true }
+    );
 
-    if (payload?.initialBalance !== undefined) {
-      const initBal = Number(payload.initialBalance);
-      if (!isNaN(initBal)) {
-        const diff = initBal - Number(existing.initialBalance);
-        updateData.initialBalance = initBal;
-        updateData.balance = Number(existing.balance) + diff;
-      }
-    }
-
-    if (payload?.balance !== undefined) {
-      const newBal = Number(payload.balance);
-      if (!isNaN(newBal)) updateData.balance = newBal;
-    }
-
-    const updated = await prisma.account.update({
-      where: { aid: accountId },
-      data: updateData,
-    });
-
-    await this.invalidateUserAccountCache(userId);
-
-    return {
-      id: updated.aid,
-      aid: updated.aid,
-      name: updated.name,
-      type: updated.type,
-      balance: Number(updated.balance),
-      initialBalance: Number(updated.initialBalance),
-      accountNumber: updated.accountNumber || undefined,
-      institution: updated.institution || undefined,
-      color: updated.color || '#3b82f6',
-      isDefault: updated.isDefault,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
-    };
+    return presentAccount(accounts.find((a) => a.aid === accountId)!);
   }
 
   /**
-   * Delete an account
+   * Delete an account together with its balance. Its transactions and settled loans stay in the
+   * history without an account, so they no longer count toward any balance.
    */
   static async deleteAccount(userId?: string, accountId?: string) {
     if (!userId) throw new UnauthorizedError();
     if (!accountId) throw new BadRequestError('Account ID is required.');
 
-    const count = await prisma.account.count({ where: { uid: userId } });
-    if (count <= 1) {
-      throw new BadRequestError('You must maintain at least one active account.');
-    }
-
-    await this.invalidateUserAccountCache(userId);
-
-    const existing = await prisma.account.findFirst({
-      where: { aid: accountId, uid: userId },
-    });
-    if (!existing) {
-      // Idempotent: already deleted
-      return { success: true, message: 'Account deleted successfully.' };
-    }
-
-    await prisma.account.delete({ where: { aid: accountId } });
-
-    // If the deleted account was default, set another account as default
-    if (existing.isDefault) {
-      const remaining = await prisma.account.findFirst({ where: { uid: userId } });
-      if (remaining) {
-        await prisma.account.update({
-          where: { aid: remaining.aid },
-          data: { isDefault: true },
-        });
+    await LedgerService.change(userId, async (tx, ledger) => {
+      const existing = ledger.accounts.find((a) => a.aid === accountId);
+      if (!existing) return; // Idempotent: already deleted
+      if (ledger.accounts.length <= 1) {
+        throw new BadRequestError('You must maintain at least one active account.');
       }
-    }
 
-    await this.invalidateUserAccountCache(userId);
+      const open = { uid: userId, accountId, status: { not: 'PAID' as const } };
+      const openLoans = (await tx.moneyLent.count({ where: open })) + (await tx.moneyBorrowed.count({ where: open }));
+      if (openLoans > 0) {
+        throw new BadRequestError(
+          `"${existing.name}" still has ${openLoans} open loan${openLoans === 1 ? '' : 's'}. Settle or move ${openLoans === 1 ? 'it' : 'them'} to another account first.`
+        );
+      }
+
+      await tx.account.delete({ where: { aid: accountId } });
+
+      // If the deleted account was default, set another account as default
+      if (existing.isDefault) {
+        const next = ledger.accounts.find((a) => a.aid !== accountId)!;
+        await tx.account.update({ where: { aid: next.aid }, data: { isDefault: true } });
+      }
+    });
 
     return { success: true, message: 'Account deleted successfully.' };
-  }
-
-  /**
-   * Invalidate account and finance summary caches
-   */
-  static async invalidateUserAccountCache(userId: string) {
-    await Promise.all([
-      cacheService.delete(`accounts:${userId}`),
-      cacheService.invalidateUserFinance(userId),
-    ]);
   }
 }

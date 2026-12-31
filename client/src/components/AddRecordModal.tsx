@@ -54,6 +54,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
   const [otherCategory, setOtherCategory] = useState('');
   const [personName, setPersonName] = useState('');
   const [dueAt, setDueAt] = useState('');
+  // Borrowed: the lender paid for something directly instead of handing over money
+  const [paidByLender, setPaidByLender] = useState(false);
   const [recordDate, setRecordDate] = useState<string>(getTodayDateString);
   
   const isSpecificAccount = Boolean(selectedAccountId && selectedAccountId !== 'ALL');
@@ -101,6 +103,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
       setOtherCategory('');
       setPersonName('');
       setDueAt('');
+      setPaidByLender(false);
       setRecordDate(getTodayDateString());
       setSplitPeopleCount('4');
       setEqualFriendNames(['', '', '']);
@@ -245,6 +248,19 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
       isSubmittingRef.current = true;
       setSubmitting(true);
       const person = personName.trim() || (kind === 'lent' ? 'Friend' : 'Lender');
+      const expenseData = kind === 'borrowed' && paidByLender
+        ? {
+            id: `temp-t-${Date.now()}`,
+            name: title.trim() || `Paid by ${person}`,
+            category: selectedCategory,
+            date: formattedDisplayDate,
+            occurredAt: dateIso,
+            createdAt: createdIso,
+            amount: numericAmount,
+            type: 'EXPENSE' as const,
+            accountId: effectiveAccountId || undefined,
+          }
+        : undefined;
       
       const apiPayload = {
         personName: person,
@@ -254,6 +270,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         accountId: effectiveAccountId || undefined,
         clientRequestId: baseReqId,
         ...(kind === 'lent' ? { lentAt: dateIso } : { borrowedAt: dateIso }),
+        ...(expenseData ? { expense: { description: expenseData.name, category: expenseData.category } } : {}),
       };
 
       const optimisticData = {
@@ -275,6 +292,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
         kind,
         apiPayload,
         optimisticData,
+        expenseData,
       });
     } else if (kind === 'split') {
       if (splitType === 'EQUAL') {
@@ -521,6 +539,51 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
             </div>
           )}
 
+          {/* How the money was borrowed */}
+          {kind === 'borrowed' && (
+            <div className="form-group">
+              <label>How did you borrow?</label>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="select-pill"
+                  aria-pressed={!paidByLender}
+                  style={{
+                    flex: 1,
+                    background: !paidByLender ? '#10b981' : '#ffffff',
+                    color: !paidByLender ? '#ffffff' : '#334155',
+                    borderColor: !paidByLender ? '#10b981' : '#cbd5e1',
+                  }}
+                  onClick={() => setPaidByLender(false)}
+                >
+                  Money came to me
+                </button>
+                <button
+                  type="button"
+                  className="select-pill"
+                  aria-pressed={paidByLender}
+                  style={{
+                    flex: 1,
+                    background: paidByLender ? '#10b981' : '#ffffff',
+                    color: paidByLender ? '#ffffff' : '#334155',
+                    borderColor: paidByLender ? '#10b981' : '#cbd5e1',
+                  }}
+                  onClick={() => {
+                    setPaidByLender(true);
+                    if (category === 'Salary') setCategory('Dining');
+                  }}
+                >
+                  They paid for me
+                </button>
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.4rem 0 0' }}>
+                {paidByLender
+                  ? 'Saves the loan and the expense. Your balance changes only when you pay them back.'
+                  : 'Adds the amount to your balance until you pay it back.'}
+              </p>
+            </div>
+          )}
+
           {/* Amount input */}
           <div className="form-group">
             <label>{kind === 'split' ? 'Total Bill Amount (₹)' : 'Amount (₹)'}</label>
@@ -546,6 +609,8 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
                 ? 'Source'
                 : kind === 'split'
                 ? 'Split Title / Event'
+                : kind === 'borrowed' && paidByLender
+                ? 'What did they pay for?'
                 : 'Reason / Note'}
             </label>
             <input
@@ -566,7 +631,7 @@ export const AddRecordModal: React.FC<AddRecordModalProps> = React.memo(({
           </div>
 
           {/* Category for Transactions and Split personal expenses */}
-          {(kind === 'expense' || kind === 'income' || kind === 'split') && (
+          {(kind === 'expense' || kind === 'income' || kind === 'split' || (kind === 'borrowed' && paidByLender)) && (
             <div className="form-group">
               <label>Category</label>
               <CategoryPicker value={category} onChange={setCategory} otherValue={otherCategory} onOtherChange={setOtherCategory} />

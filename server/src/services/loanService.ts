@@ -1,28 +1,68 @@
-import { Prisma } from '@prisma/client';
+import { Account, MoneyBorrowed, MoneyLent, Prisma } from '@prisma/client';
 import { prisma } from '../config/db';
 import { LentService } from './lentService';
 import { BorrowedService } from './borrowedService';
-import { AccountBalanceService } from './accountBalanceService';
-import { cacheService } from './cacheService';
-import { FinanceService } from './financeService';
+import { LedgerService, Ledger, LoanKind } from './ledgerService';
+import { LoanChange, LoanRow, resolveLoanUpdate, syncSettlement } from './loanPayments';
 import { CreateLoanDto, UpdateLoanDto, UpdateLoanStatusDto } from '../types/finance.types';
-import { BadRequestError, NotFoundError, UnauthorizedError } from '../errors/AppError';
-import { sanitizeString } from '../utils/parsers';
+import { NotFoundError, UnauthorizedError } from '../errors/AppError';
+import { parseRecordDate, sanitizeString } from '../utils/parsers';
+import { runIdempotent } from '../utils/idempotency';
+
+type FoundLoan = { kind: 'lent'; loan: MoneyLent } | { kind: 'borrowed'; loan: MoneyBorrowed };
+
+export const isTemporaryId = (id: string) => id.startsWith('temp-') || id === 'undefined' || id === 'null';
+
+/** Shape of a loan in API responses */
+export function presentLoan(loan: LoanRow) {
+  return { ...loan, id: 'lid' in loan ? loan.lid : loan.bid };
+}
+
+const accountOf = (accounts: Account[], accountId: string | null) =>
+  accounts.find((a) => a.aid === accountId) ?? null;
 
 /**
  * LoanService (Unified Facade)
- * Coordinates and delegates all loan operations to specialized LentService and BorrowedService modules,
- * maintaining 100% backward compatibility for all existing controllers and routes.
+ * Finds loans and applies changes to them as one unit, using LentService and BorrowedService
+ * for the record changes themselves.
  */
 export class LoanService {
   /**
    * Create a new loan record (either Money Lent or Money Borrowed)
    */
-  static async createLoan(userId: string | undefined, dto: CreateLoanDto, kind: 'lent' | 'borrowed') {
+  static async createLoan(userId: string | undefined, dto: CreateLoanDto, kind: LoanKind) {
     if (!userId) throw new UnauthorizedError();
-    return kind === 'lent'
-      ? await LentService.createLent(userId, dto)
-      : await BorrowedService.createBorrowed(userId, dto);
+
+    return runIdempotent(kind, userId, dto.clientRequestId, async () => {
+      const { value, accounts } = await LedgerService.change(userId, async (tx) => {
+        if (kind === 'lent') {
+          return { loan: await LentService.create(tx, userId, dto) as LoanRow, transaction: null };
+        }
+
+        const loan = await BorrowedService.create(tx, userId, dto);
+        // Borrowing by having the lender pay: what they paid for cancels out the borrowed money,
+        // so the balance only changes when the lender is repaid
+        const transaction = dto.expense
+          ? await tx.transaction.create({
+              data: {
+                uid: userId,
+                accountId: loan.accountId,
+                type: 'EXPENSE',
+                amount: loan.amount,
+                description: sanitizeString(dto.expense.description) || `Paid by ${loan.personName}`,
+                category: sanitizeString(dto.expense.category) || 'Other',
+                occurredAt: loan.borrowedAt,
+              },
+            })
+          : null;
+        return { loan: loan as LoanRow, transaction };
+      });
+      return {
+        loan: presentLoan(value.loan),
+        account: accountOf(accounts, value.loan.accountId),
+        transaction: value.transaction && { ...value.transaction, id: value.transaction.tid },
+      };
+    });
   }
 
   /**
@@ -30,62 +70,18 @@ export class LoanService {
    */
   static async updateLoanStatus(userId: string | undefined, loanId: string, dto: UpdateLoanStatusDto) {
     if (!userId) throw new UnauthorizedError();
-
-    // 1. Check Money Lent
-    let lent = await prisma.moneyLent.findFirst({ where: { lid: loanId, uid: userId } });
-    if (!lent && (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null')) {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      lent = await prisma.moneyLent.findFirst({
-        where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (lent) {
-      return await LentService.updateLentStatus(userId, lent, dto);
-    }
-
-    // 2. Check Money Borrowed
-    let borrowed = await prisma.moneyBorrowed.findFirst({ where: { bid: loanId, uid: userId } });
-    if (!borrowed && (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null')) {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      borrowed = await prisma.moneyBorrowed.findFirst({
-        where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (borrowed) {
-      return await BorrowedService.updateBorrowedStatus(userId, borrowed, dto);
-    }
-
-    throw new NotFoundError('Loan record not found');
+    return await this.applyUpdate(userId, loanId, { status: dto.status, paidAmount: dto.paidAmount });
   }
 
   /**
-   * Update full details of a loan record, handling kind conversions and balance reconciliation
+   * Update full details of a loan record, including switching it between lent and borrowed
    */
   static async updateLoan(userId: string | undefined, loanId: string, dto: UpdateLoanDto): Promise<any> {
     if (!userId) throw new UnauthorizedError();
 
-    let lent = await prisma.moneyLent.findFirst({ where: { lid: loanId, uid: userId } });
-    if (!lent && (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null')) {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      lent = await prisma.moneyLent.findFirst({
-        where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    let borrowed = !lent ? await prisma.moneyBorrowed.findFirst({ where: { bid: loanId, uid: userId } }) : null;
-
-    if (!lent && !borrowed) {
-      if (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null') {
-        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-        borrowed = await prisma.moneyBorrowed.findFirst({
-          where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-          orderBy: { createdAt: 'desc' },
-        });
-        if (!lent && !borrowed) {
-          return await LoanService.createLoan(userId, dto as any, (dto.kind === 'borrowed' ? 'borrowed' : 'lent'));
-        }
+    if (!(await this.findLoan(prisma, userId, loanId))) {
+      if (isTemporaryId(loanId)) {
+        return await this.createLoan(userId, dto as CreateLoanDto, dto.kind === 'borrowed' ? 'borrowed' : 'lent');
       }
 
       // Check if ID matches a Transaction record
@@ -111,139 +107,97 @@ export class LoanService {
           transaction: txResult.transaction,
         };
       }
-
-      throw new NotFoundError('Loan record not found');
     }
 
-    const existingKind = lent ? 'lent' : 'borrowed';
-    const targetKind = dto.kind && (dto.kind === 'lent' || dto.kind === 'borrowed') ? dto.kind : existingKind;
-
-    // Direct delegation if kind is unchanged
-    if (existingKind === targetKind) {
-      return existingKind === 'lent'
-        ? await LentService.updateLent(userId, lent, dto)
-        : await BorrowedService.updateBorrowed(userId, borrowed, dto);
-    }
-
-    // Handle cross-kind conversion (lent <-> borrowed)
-    const existing = lent || borrowed!;
-    const targetAccountId = dto.accountId !== undefined ? dto.accountId : existing.accountId;
-    const targetAccount = await AccountBalanceService.resolveAccount(userId, targetAccountId);
-
-    const newAmount = dto.amount !== undefined && !isNaN(Number(dto.amount)) && Number(dto.amount) > 0
-      ? Number(dto.amount)
-      : Number(existing.amount);
-    const oldPaid = Number(existing.paidAmount || (existing.status === 'PAID' ? Number(existing.amount) : 0));
-
-    let newPaid = dto.paidAmount !== undefined && !isNaN(Number(dto.paidAmount))
-      ? Math.max(0, Number(dto.paidAmount))
-      : dto.status === 'PAID'
-      ? Math.max(newAmount, oldPaid)
-      : dto.status === 'PENDING'
-      ? 0
-      : oldPaid;
-
-    let newStatus = dto.status;
-    if (newPaid >= newAmount) newStatus = 'PAID';
-    else if (newPaid > 0) newStatus = 'PARTIAL';
-    else if (!newStatus || newStatus === 'PAID') newStatus = 'PENDING';
-
-    const newPersonName = dto.personName ? sanitizeString(dto.personName) || existing.personName : existing.personName;
-    const newDescription = dto.description !== undefined ? sanitizeString(dto.description) : existing.description;
-    const newDueAt = dto.dueAt !== undefined ? (dto.dueAt ? new Date(dto.dueAt) : null) : existing.dueAt;
-
-    const oldEffect = existingKind === 'lent' ? oldPaid - Number(existing.amount) : Number(existing.amount) - oldPaid;
-    const newEffect = targetKind === 'lent' ? newPaid - newAmount : newAmount - newPaid;
-    const balanceDelta = newEffect - oldEffect;
-
-    if (balanceDelta < 0) {
-      await AccountBalanceService.validateBalanceMutation(userId, targetAccount.aid, balanceDelta, balanceDelta);
-    }
-
-    const result = await prisma.$transaction(
-      async (tx) => {
-        let updatedLoan;
-        if (existingKind === 'lent') {
-          await tx.moneyLent.delete({ where: { lid: loanId } });
-          updatedLoan = await tx.moneyBorrowed.create({
-            data: {
-              bid: loanId,
-              uid: userId,
-              personName: newPersonName,
-              amount: new Prisma.Decimal(newAmount),
-              paidAmount: new Prisma.Decimal(newPaid),
-              description: newDescription,
-              dueAt: newDueAt,
-              status: newStatus as any,
-              accountId: targetAccount.aid,
-            },
-          });
-        } else {
-          await tx.moneyBorrowed.delete({ where: { bid: loanId } });
-          updatedLoan = await tx.moneyLent.create({
-            data: {
-              lid: loanId,
-              uid: userId,
-              personName: newPersonName,
-              amount: new Prisma.Decimal(newAmount),
-              paidAmount: new Prisma.Decimal(newPaid),
-              description: newDescription,
-              dueAt: newDueAt,
-              status: newStatus as any,
-              accountId: targetAccount.aid,
-            },
-          });
-        }
-
-        const account = await AccountBalanceService.adjustBalance(tx, targetAccount.aid, balanceDelta);
-        const updatedId = (updatedLoan as any).lid || (updatedLoan as any).bid;
-        return {
-          loan: { ...updatedLoan, id: updatedId, lid: (updatedLoan as any).lid, bid: (updatedLoan as any).bid, accountId: targetAccount.aid },
-          account,
-          transaction: null,
-        };
-      },
-      { maxWait: 15000, timeout: 30000 }
-    );
-
-    await cacheService.invalidateUserFinance(userId);
-
-    return result;
+    return await this.applyUpdate(userId, loanId, dto);
   }
 
   /**
-   * Delete a loan record and reverse its balance effects
+   * Delete a loan record together with its repayment transaction
    */
   static async deleteLoan(userId: string | undefined, loanId: string) {
     if (!userId) throw new UnauthorizedError();
 
-    await cacheService.delete(`accounts:${userId}`);
-    await cacheService.invalidateUserFinance(userId);
-
-    let lent = await prisma.moneyLent.findFirst({ where: { lid: loanId, uid: userId } });
-    if (!lent && (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null')) {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      lent = await prisma.moneyLent.findFirst({
-        where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (lent) {
-      return await LentService.deleteLent(userId, lent);
-    }
-
-    let borrowed = await prisma.moneyBorrowed.findFirst({ where: { bid: loanId, uid: userId } });
-    if (!borrowed && (loanId.startsWith('temp-') || loanId === 'undefined' || loanId === 'null')) {
-      const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-      borrowed = await prisma.moneyBorrowed.findFirst({
-        where: { uid: userId, createdAt: { gte: fiveMinutesAgo } },
-        orderBy: { createdAt: 'desc' },
-      });
-    }
-    if (borrowed) {
-      return await BorrowedService.deleteBorrowed(userId, borrowed);
-    }
+    await LedgerService.change(userId, async (tx, ledger) => {
+      const found = await this.findLoan(tx, userId, loanId);
+      if (!found) return; // Idempotent: already deleted or not found
+      if (found.kind === 'lent') await LentService.remove(tx, ledger, found.loan);
+      else await BorrowedService.remove(tx, ledger, found.loan);
+    });
 
     return { message: 'Loan deleted successfully' };
+  }
+
+  private static async applyUpdate(userId: string, loanId: string, dto: UpdateLoanDto) {
+    const { value, accounts } = await LedgerService.change(userId, async (tx, ledger) => {
+      const found = await this.findLoan(tx, userId, loanId);
+      if (!found) throw new NotFoundError('Loan record not found');
+
+      if ((dto.kind === 'lent' || dto.kind === 'borrowed') && dto.kind !== found.kind) {
+        return await this.switchKind(tx, ledger, found, dto);
+      }
+      return found.kind === 'lent'
+        ? await LentService.update(tx, ledger, found.loan, dto)
+        : await BorrowedService.update(tx, ledger, found.loan, dto);
+    });
+
+    return {
+      loan: presentLoan(value.loan),
+      account: accountOf(accounts, value.loan.accountId),
+      transaction: value.transaction,
+    };
+  }
+
+  /** Move a loan between lent and borrowed, keeping its ID, date and repayment */
+  private static async switchKind(
+    tx: Prisma.TransactionClient,
+    ledger: Ledger,
+    found: FoundLoan,
+    dto: UpdateLoanDto
+  ): Promise<LoanChange> {
+    const shared = {
+      ...(await resolveLoanUpdate(tx, found.loan, dto)),
+      uid: found.loan.uid,
+      createdAt: found.loan.createdAt,
+    };
+    const requestedDate = parseRecordDate(dto.lentAt || dto.borrowedAt, 'Loan');
+
+    if (found.kind === 'lent') {
+      const loanId = found.loan.lid;
+      await tx.moneyLent.delete({ where: { lid: loanId } });
+      const loan = await tx.moneyBorrowed.create({
+        data: { ...shared, bid: loanId, borrowedAt: requestedDate || found.loan.lentAt },
+      });
+      return { loan, transaction: await syncSettlement(tx, ledger, found.loan, loan, 'borrowed', loanId) };
+    }
+
+    const loanId = found.loan.bid;
+    await tx.moneyBorrowed.delete({ where: { bid: loanId } });
+    const loan = await tx.moneyLent.create({
+      data: { ...shared, lid: loanId, lentAt: requestedDate || found.loan.borrowedAt },
+    });
+    return { loan, transaction: await syncSettlement(tx, ledger, found.loan, loan, 'lent', loanId) };
+  }
+
+  /** Find a loan by ID. A temporary optimistic ID resolves to the loan created most recently. */
+  private static async findLoan(
+    db: Prisma.TransactionClient,
+    userId: string,
+    loanId: string
+  ): Promise<FoundLoan | null> {
+    const recent = {
+      where: { uid: userId, createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) } },
+      orderBy: { createdAt: 'desc' as const },
+    };
+
+    const lent = isTemporaryId(loanId)
+      ? await db.moneyLent.findFirst(recent)
+      : await db.moneyLent.findFirst({ where: { lid: loanId, uid: userId } });
+    if (lent) return { kind: 'lent', loan: lent };
+
+    const borrowed = isTemporaryId(loanId)
+      ? await db.moneyBorrowed.findFirst(recent)
+      : await db.moneyBorrowed.findFirst({ where: { bid: loanId, uid: userId } });
+    return borrowed ? { kind: 'borrowed', loan: borrowed } : null;
   }
 }

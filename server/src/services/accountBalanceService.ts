@@ -1,88 +1,46 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '../config/db';
-import { CalculationService } from './calculationService';
 import { BadRequestError } from '../errors/AppError';
+
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * AccountBalanceService
- * Single source of truth for resolving user accounts, validating balance invariants,
- * and performing atomic balance increments/decrements.
+ * Resolves which account a record belongs to. Balances themselves come from LedgerService.
  */
 export class AccountBalanceService {
   /**
    * Resolve target account for a user.
-   * If accountId is provided, finds that account.
-   * Otherwise, finds default account or first account.
-   * If no account exists for user, creates a default 'Cash' account atomically.
+   * If a real accountId is provided, it must be one of the user's accounts.
+   * Otherwise (none, or a client-side placeholder), finds default account or first account.
+   * If no account exists for user, creates a default 'Cash' account.
    */
   static async resolveAccount(
     userId: string,
-    accountId?: string | null,
-    dbClient: Prisma.TransactionClient | typeof prisma = prisma
+    accountId: string | null | undefined,
+    db: Prisma.TransactionClient
   ) {
-    let targetAccount = accountId
-      ? await dbClient.account.findFirst({ where: { aid: accountId, uid: userId } })
-      : await dbClient.account.findFirst({ where: { uid: userId, isDefault: true } });
-
-    if (!targetAccount) {
-      targetAccount = await dbClient.account.findFirst({ where: { uid: userId } });
+    if (typeof accountId === 'string' && UUID_PATTERN.test(accountId)) {
+      const account = await db.account.findFirst({ where: { aid: accountId, uid: userId } });
+      if (!account) throw new BadRequestError('The selected account no longer exists. Please choose another account.');
+      return account;
     }
 
-    if (!targetAccount) {
-      targetAccount = await dbClient.account.create({
-        data: {
-          uid: userId,
-          name: 'Cash',
-          type: 'CASH',
-          balance: new Prisma.Decimal(0),
-          initialBalance: new Prisma.Decimal(0),
-          color: '#10b981',
-          isDefault: true,
-        },
-      });
-    }
+    const existing = await db.account.findFirst({
+      where: { uid: userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+    });
+    if (existing) return existing;
 
-    return targetAccount;
-  }
-
-  /**
-   * Validate that an intended balance mutation will not cause negative net savings or negative balance.
-   */
-  static async validateBalanceMutation(
-    userId: string,
-    accountId: string,
-    balanceDelta: number,
-    netSavingsDelta: number = balanceDelta
-  ): Promise<void> {
-    const state = await CalculationService.getFinancialState(userId, accountId);
-    if (CalculationService.violatesBalanceRules(state.netSavings + netSavingsDelta, state.actualBalance + balanceDelta)) {
-      throw new BadRequestError('Insufficient balance in this account for this operation.');
-    }
-
-    // Also check overall net savings across all accounts
-    const overallState = await CalculationService.getFinancialState(userId);
-    if (CalculationService.violatesBalanceRules(overallState.netSavings + netSavingsDelta, overallState.actualBalance + balanceDelta)) {
-      throw new BadRequestError('Insufficient overall balance: Net savings cannot be negative.');
-    }
-  }
-
-  /**
-   * Atomically adjust an account's balance within a Prisma transaction
-   */
-  static async adjustBalance(
-    tx: Prisma.TransactionClient,
-    accountId: string,
-    delta: number | Prisma.Decimal
-  ) {
-    const decimalDelta = typeof delta === 'number' ? new Prisma.Decimal(delta) : delta;
-    return await tx.account.update({
-      where: { aid: accountId },
+    return await db.account.create({
       data: {
-        balance: {
-          increment: decimalDelta,
-        },
+        uid: userId,
+        name: 'Cash',
+        type: 'CASH',
+        balance: 0,
+        initialBalance: 0,
+        color: '#10b981',
+        isDefault: true,
       },
     });
   }
 }
-

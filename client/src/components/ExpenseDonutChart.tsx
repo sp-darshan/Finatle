@@ -214,6 +214,7 @@ export const ExpenseDonutChart: React.FC<ExpenseDonutChartProps> = React.memo(({
       const rawCat = t.category;
       const cat = (!rawCat || rawCat === 'General') ? 'Groceries' : rawCat;
       const amt = getPersonalExpenseAmount(t);
+      if (amt === 0) return;
       catMap[cat] = (catMap[cat] || 0) + amt;
       periodTotal += amt;
     });

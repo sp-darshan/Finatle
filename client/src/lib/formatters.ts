@@ -26,12 +26,17 @@ export const formatAmount = (val: number | string | null | undefined): string =>
  * For split transactions where the user paid the full bill on behalf of friends,
  * this returns only the user's personal share while keeping `transaction.amount`
  * as the full cash outflow paid to the merchant.
+ * For repayments of borrowed money this is `expenseAmount`: only what was paid on top of the loan.
  */
 export const getPersonalExpenseAmount = (t: {
   type?: string;
   amount: number | string;
   personalAmount?: number | null;
+  expenseAmount?: number;
 }): number => {
+  if (t.type === 'EXPENSE' && typeof t.expenseAmount === 'number') {
+    return t.expenseAmount;
+  }
   if (t.type === 'EXPENSE' && typeof t.personalAmount === 'number' && !isNaN(t.personalAmount)) {
     return Math.max(0, t.personalAmount);
   }

@@ -12,10 +12,20 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
+/**
+ * The version keeps servers running different releases against the same Redis from reading each
+ * other's balances: releases before v2 cached the stored column instead of the calculated balance.
+ */
+export const cacheKeys = {
+  summary: (userId: string) => `finance:${userId}:summary:v2`,
+  accounts: (userId: string) => `accounts:${userId}:v2`,
+};
+
 class CacheService {
   private memoryStore = new Map<string, CacheEntry<any>>();
   private redisClient: Redis | null = null;
   private isRedisConnected = false;
+  private userVersions = new Map<string, number>();
   private defaultTTL = 60; // 60 seconds default TTL in seconds
 
   constructor() {
@@ -148,14 +158,32 @@ class CacheService {
     }
   }
 
+  /** Changes every time a user's finance data is invalidated */
+  getUserVersion(userId: string): number {
+    return this.userVersions.get(userId) || 0;
+  }
+
+  /**
+   * Cache data read from the database, unless the user's records changed while it was being read.
+   * Take `version` from getUserVersion before starting the read.
+   */
+  async setIfCurrent<T>(userId: string, version: number, key: string, value: T, ttlSec: number): Promise<void> {
+    if (this.getUserVersion(userId) === version) {
+      await this.set(key, value, ttlSec);
+    }
+  }
+
   /**
    * Invalidate all finance, accounts, and budgets data for a specific user
    */
   async invalidateUserFinance(userId: string): Promise<void> {
     if (!userId) return;
+    this.userVersions.set(userId, this.getUserVersion(userId) + 1);
     await this.delete(`finance:${userId}:summary`);
     await this.delete(`summary:${userId}`);
     await this.delete(`accounts:${userId}`);
+    await this.delete(cacheKeys.accounts(userId));
+    await this.delete(cacheKeys.summary(userId));
     await this.delete(`budgets:${userId}`);
     await this.delete(`user:profile:${userId}`);
     await this.invalidatePattern(`finance:${userId}`);

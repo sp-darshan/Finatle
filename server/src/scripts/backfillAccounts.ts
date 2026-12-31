@@ -1,6 +1,10 @@
 import { prisma } from '../config/db';
-import { CalculationService } from '../services/calculationService';
+import { LedgerService } from '../services/ledgerService';
 import { cacheService } from '../services/cacheService';
+
+// Records without an account are normally the history of a deleted account and must stay out of
+// every balance. Only pass this flag for data created before accounts existed.
+const LINK_UNASSIGNED = process.argv.includes('--link-unassigned');
 
 async function backfillAccounts() {
   console.log('🚀 Starting account backfill and transaction migration...');
@@ -49,102 +53,69 @@ async function backfillAccounts() {
       primaryAccount.isDefault = true;
     }
 
-    // 2. Find transactions without an accountId or with unlinked accountId
-    const validAccountIds = new Set(accounts.map((a) => a.aid));
-    const unassignedTx = user.transactions.filter(
-      (tx) => !tx.accountId || !validAccountIds.has(tx.accountId)
-    );
+    if (LINK_UNASSIGNED) {
+      // 2. Find transactions without an accountId or with unlinked accountId
+      const validAccountIds = new Set(accounts.map((a) => a.aid));
+      const unassignedTx = user.transactions.filter(
+        (tx) => !tx.accountId || !validAccountIds.has(tx.accountId)
+      );
 
-    if (unassignedTx.length > 0) {
-      console.log(`   🔗 Linking ${unassignedTx.length} unassigned transaction(s) to primary account "${primaryAccount.name}"...`);
-      const unassignedIds = unassignedTx.map((tx) => tx.tid);
+      if (unassignedTx.length > 0) {
+        console.log(`   🔗 Linking ${unassignedTx.length} unassigned transaction(s) to primary account "${primaryAccount.name}"...`);
+        const unassignedIds = unassignedTx.map((tx) => tx.tid);
 
-      await prisma.transaction.updateMany({
-        where: {
-          tid: { in: unassignedIds },
-        },
-        data: {
-          accountId: primaryAccount.aid,
-        },
+        await prisma.transaction.updateMany({
+          where: {
+            tid: { in: unassignedIds },
+          },
+          data: {
+            accountId: primaryAccount.aid,
+          },
+        });
+
+        totalMigratedTransactions += unassignedTx.length;
+      } else {
+        console.log(`   ✅ All transactions already linked to valid accounts.`);
+      }
+
+      // 2b. Link unassigned moneyLent and moneyBorrowed to primary account
+      const unassignedLent = await prisma.moneyLent.findMany({
+        where: { uid: user.uid, OR: [{ accountId: null }, { accountId: { notIn: Array.from(validAccountIds) } }] },
       });
+      if (unassignedLent.length > 0) {
+        console.log(`   🔗 Linking ${unassignedLent.length} unassigned Lent record(s) to primary account "${primaryAccount.name}"...`);
+        await prisma.moneyLent.updateMany({
+          where: { lid: { in: unassignedLent.map((l) => l.lid) } },
+          data: { accountId: primaryAccount.aid },
+        });
+      }
 
-      totalMigratedTransactions += unassignedTx.length;
-    } else {
-      console.log(`   ✅ All transactions already linked to valid accounts.`);
-    }
-
-    // 2b. Link unassigned moneyLent and moneyBorrowed to primary account
-    const unassignedLent = await prisma.moneyLent.findMany({
-      where: { uid: user.uid, OR: [{ accountId: null }, { accountId: { notIn: Array.from(validAccountIds) } }] },
-    });
-    if (unassignedLent.length > 0) {
-      console.log(`   🔗 Linking ${unassignedLent.length} unassigned Lent record(s) to primary account "${primaryAccount.name}"...`);
-      await prisma.moneyLent.updateMany({
-        where: { lid: { in: unassignedLent.map((l) => l.lid) } },
-        data: { accountId: primaryAccount.aid },
+      const unassignedBorrowed = await prisma.moneyBorrowed.findMany({
+        where: { uid: user.uid, OR: [{ accountId: null }, { accountId: { notIn: Array.from(validAccountIds) } }] },
       });
-    }
-
-    const unassignedBorrowed = await prisma.moneyBorrowed.findMany({
-      where: { uid: user.uid, OR: [{ accountId: null }, { accountId: { notIn: Array.from(validAccountIds) } }] },
-    });
-    if (unassignedBorrowed.length > 0) {
-      console.log(`   🔗 Linking ${unassignedBorrowed.length} unassigned Borrowed record(s) to primary account "${primaryAccount.name}"...`);
-      await prisma.moneyBorrowed.updateMany({
-        where: { bid: { in: unassignedBorrowed.map((b) => b.bid) } },
-        data: { accountId: primaryAccount.aid },
-      });
+      if (unassignedBorrowed.length > 0) {
+        console.log(`   🔗 Linking ${unassignedBorrowed.length} unassigned Borrowed record(s) to primary account "${primaryAccount.name}"...`);
+        await prisma.moneyBorrowed.updateMany({
+          where: { bid: { in: unassignedBorrowed.map((b) => b.bid) } },
+          data: { accountId: primaryAccount.aid },
+        });
+      }
     }
 
     // 3. Recalculate balances for all accounts of this user
-    for (const acc of accounts) {
-      const [accTransactions, accLent, accBorrowed] = await Promise.all([
-        prisma.transaction.findMany({
-          where: { uid: user.uid, accountId: acc.aid },
-          select: { type: true, amount: true },
-        }),
-        prisma.moneyLent.findMany({
-          where: { uid: user.uid, accountId: acc.aid },
-          select: { amount: true, paidAmount: true, status: true },
-        }),
-        prisma.moneyBorrowed.findMany({
-          where: { uid: user.uid, accountId: acc.aid },
-          select: { amount: true, paidAmount: true, status: true },
-        }),
-      ]);
-
-      const txBalance = accTransactions.reduce(
-        (sum, t) => sum + (t.type === 'INCOME' ? Number(t.amount) : -Number(t.amount)),
-        0
-      );
-
-      const lentOutstanding = accLent.reduce(
-        (sum, l) => sum + Math.max(0, Number(l.amount) - Number(l.paidAmount || (l.status === 'PAID' ? l.amount : 0))),
-        0
-      );
-
-      const borrowedOutstanding = accBorrowed.reduce(
-        (sum, b) => sum + Math.max(0, Number(b.amount) - Number(b.paidAmount || (b.status === 'PAID' ? b.amount : 0))),
-        0
-      );
-
-      const computedBal = Number(acc.initialBalance) + txBalance - lentOutstanding + borrowedOutstanding;
-
+    const ledger = await LedgerService.load(user.uid);
+    for (const acc of ledger.accounts) {
       await prisma.account.update({
         where: { aid: acc.aid },
-        data: { balance: computedBal },
+        data: { balance: acc.balance },
       });
 
-      console.log(`   💰 Account "${acc.name}": Initial ₹${Number(acc.initialBalance)} + Tx ₹${txBalance} - Lent ₹${lentOutstanding} + Borrowed ₹${borrowedOutstanding} = Balance ₹${computedBal}`);
+      const warning = acc.balance.isNegative() ? ' (WARNING: below zero)' : '';
+      console.log(`   💰 Account "${acc.name}": Balance ₹${acc.balance}${warning}`);
       totalRecalculatedAccounts++;
     }
 
-    // 4. Validate overall user financial rules
-    const state = await CalculationService.getFinancialState(user.uid);
-    const isViolating = CalculationService.violatesBalanceRules(state.netSavings, state.actualBalance);
-    console.log(`   📈 Financial State: Net Savings = ₹${state.netSavings}, Actual Balance = ₹${state.actualBalance} (Rule Valid: ${!isViolating ? 'PASS' : 'WARNING'})`);
-
-    // 5. Invalidate caches
+    // 4. Invalidate caches
     await cacheService.delete(`accounts:${user.uid}`);
     await cacheService.invalidateUserFinance(user.uid);
     console.log(`   🔄 Cache invalidated for user ${user.uid}.\n`);

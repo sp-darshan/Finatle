@@ -1,6 +1,27 @@
 import { prisma } from '../config/db';
 import { UnauthorizedError } from '../errors/AppError';
-import { cacheService } from './cacheService';
+import { cacheKeys, cacheService } from './cacheService';
+import { AccountBalanceService } from './accountBalanceService';
+import { LedgerService } from './ledgerService';
+import { Account } from '@prisma/client';
+
+/** Shape of an account in API responses */
+export function presentAccount(acc: Account) {
+  return {
+    id: acc.aid,
+    aid: acc.aid,
+    name: acc.name,
+    type: acc.type,
+    balance: Number(acc.balance),
+    initialBalance: Number(acc.initialBalance),
+    accountNumber: acc.accountNumber || undefined,
+    institution: acc.institution || undefined,
+    color: acc.color || '#10b981',
+    isDefault: acc.isDefault,
+    createdAt: acc.createdAt.toISOString(),
+    updatedAt: acc.updatedAt.toISOString(),
+  };
+}
 
 export class FinanceService {
   /**
@@ -9,11 +30,12 @@ export class FinanceService {
   static async getFinanceSummary(userId?: string) {
     if (!userId) throw new UnauthorizedError();
 
-    const cacheKey = `finance:${userId}:summary`;
+    const cacheKey = cacheKeys.summary(userId);
     const cached = await cacheService.get<any>(cacheKey);
     if (cached) {
       return cached;
     }
+    const version = cacheService.getUserVersion(userId);
 
     const [accounts, transactions, moneyLent, moneyBorrowed, budgets] = await Promise.all([
       prisma.account.findMany({
@@ -40,39 +62,13 @@ export class FinanceService {
     ]);
 
     // Ensure at least one account exists
-    let resolvedAccounts = accounts;
-    if (resolvedAccounts.length === 0) {
-      const defaultAcc = await prisma.account.create({
-        data: {
-          uid: userId,
-          name: 'Cash',
-          type: 'CASH',
-          balance: 0,
-          initialBalance: 0,
-          color: '#10b981',
-          isDefault: true,
-        },
-      });
-      resolvedAccounts = [defaultAcc];
-    }
+    const resolvedAccounts = accounts.length > 0 ? accounts : await this.createFirstAccount(userId);
 
     const cleanText = (text?: string | null) =>
       text ? text.replace(/\s*\((?:my share|custom split(?:\s+with\s+[^)]+)?|\d+\s+people split(?:\s*•\s*[^)]*)?|split bill)\)/gi, '').trim() : text;
 
-    const mappedAccounts = resolvedAccounts.map((acc) => ({
-      id: acc.aid,
-      aid: acc.aid,
-      name: acc.name,
-      type: acc.type,
-      balance: Number(acc.balance),
-      initialBalance: Number(acc.initialBalance),
-      accountNumber: acc.accountNumber || undefined,
-      institution: acc.institution || undefined,
-      color: acc.color || '#10b981',
-      isDefault: acc.isDefault,
-      createdAt: acc.createdAt.toISOString(),
-      updatedAt: acc.updatedAt.toISOString(),
-    }));
+    const ledger = LedgerService.compute({ accounts: resolvedAccounts, transactions, moneyLent, moneyBorrowed });
+    const mappedAccounts = ledger.accounts.map(presentAccount);
 
     const totalBalance = mappedAccounts.reduce((acc, a) => acc + a.balance, 0);
 
@@ -154,9 +150,14 @@ export class FinanceService {
           splitLent !== undefined
             ? Math.max(0, Math.round((Number(t.amount) - splitLent) * 100) / 100)
             : undefined;
+        // Repaying borrowed money is not spending: what it bought is already an expense. Anything
+        // paid on top of the loan (interest) is. Older repayments are not linked and stay as they were.
+        const repaid = ledger.loanBySettlement.get(t.tid);
+        const borrowed = repaid?.kind === 'borrowed' ? moneyBorrowed.find((b) => b.bid === repaid.loanId) : undefined;
         return {
           ...t,
           description: cleanText(t.description),
+          ...(borrowed ? { expenseAmount: Math.max(0, Number(t.amount.sub(borrowed.amount))) } : {}),
           ...(splitLent !== undefined ? { splitLentAmount: splitLent, personalAmount } : {}),
           items: Array.isArray(t.items)
             ? t.items.map((it) => ({
@@ -178,7 +179,7 @@ export class FinanceService {
     };
 
     // Store in cache with 30s TTL
-    await cacheService.set(cacheKey, result, 30);
+    await cacheService.setIfCurrent(userId, version, cacheKey, result, 30);
 
     return result;
   }
@@ -189,23 +190,7 @@ export class FinanceService {
   static async getAccountBalance(userId?: string) {
     if (!userId) throw new UnauthorizedError();
 
-    const accounts = await prisma.account.findMany({
-      where: { uid: userId },
-      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
-    });
-
-    const mappedAccounts = accounts.map((acc) => ({
-      id: acc.aid,
-      aid: acc.aid,
-      name: acc.name,
-      type: acc.type,
-      balance: Number(acc.balance),
-      initialBalance: Number(acc.initialBalance),
-      accountNumber: acc.accountNumber || undefined,
-      institution: acc.institution || undefined,
-      color: acc.color || '#10b981',
-      isDefault: acc.isDefault,
-    }));
+    const mappedAccounts = (await LedgerService.load(userId)).accounts.map(presentAccount);
 
     const totalBalance = mappedAccounts.reduce((acc, a) => acc + a.balance, 0);
 
@@ -215,15 +200,11 @@ export class FinanceService {
     };
   }
 
-  /**
-   * Pre-warm user finance summary directly in Redis after any mutation
-   */
-  static async warmUserFinance(userId?: string) {
-    if (!userId) return;
-    try {
-      await this.getFinanceSummary(userId);
-    } catch {
-      // Ignore background warming error
-    }
+  /** Create the default account for a user who has none */
+  static async createFirstAccount(userId: string): Promise<Account[]> {
+    const { accounts } = await LedgerService.change(userId, (tx) =>
+      AccountBalanceService.resolveAccount(userId, undefined, tx)
+    );
+    return accounts;
   }
 }

@@ -221,6 +221,19 @@ function removePendingOperation(uid: string, id: string) {
   }
 }
 
+type BalanceChange = [accountId: string | null | undefined, delta: number];
+
+const transactionCash = (t: TransactionItem) => (t.type === 'INCOME' ? Number(t.amount) : -Number(t.amount));
+
+/** What a loan, including any repayment, adds to or takes from its account */
+function loanCash(l: LoanItem): number {
+  const principal = l.isSplit ? 0 : Number(l.amount);
+  const paid = Number(l.paidAmount || 0) || (l.status === 'PAID' ? Number(l.amount) : 0);
+  return l.kind === 'borrowed' ? principal - paid : paid - principal;
+}
+
+const isRepaymentOf = (loanId: string) => (t: TransactionItem) => t.id.startsWith(`settle_${loanId}_`);
+
 export function App() {
   const { greeting, timeString, dateString } = useGreeting();
   // Navigation & View state (persisted across refresh and URL back/forward)
@@ -648,6 +661,7 @@ export function App() {
               amount: Number(t.amount),
               ...(typeof t.personalAmount === 'number' ? { personalAmount: Number(t.personalAmount) } : {}),
               ...(typeof t.splitLentAmount === 'number' ? { splitLentAmount: Number(t.splitLentAmount) } : {}),
+              ...(typeof t.expenseAmount === 'number' ? { expenseAmount: t.expenseAmount } : {}),
               type: t.type,
               accountId: t.accountId || null,
               items: Array.isArray(t.items)
@@ -744,7 +758,6 @@ export function App() {
               const paid = l.paidAmount !== undefined && l.paidAmount !== null && Number(l.paidAmount) > 0
                 ? Number(l.paidAmount)
                 : (l.status === 'PAID' ? amount : 0);
-              const defaultAcc = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid || null;
               mappedLoans.push({
                 id: l.lid || l.id,
                 kind: 'lent',
@@ -753,7 +766,7 @@ export function App() {
                 subtext: cleanSplitText(l.description) || 'Personal expense',
                 amount,
                 paidAmount: paid,
-                accountId: l.accountId || defaultAcc,
+                accountId: l.accountId || null,
                 date: l.lentAt || l.createdAt,
                 dueDate: l.dueAt,
                 status: l.status,
@@ -776,7 +789,6 @@ export function App() {
               const paid = b.paidAmount !== undefined && b.paidAmount !== null && Number(b.paidAmount) > 0
                 ? Number(b.paidAmount)
                 : (b.status === 'PAID' ? amount : 0);
-              const defaultAcc = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid || null;
               mappedLoans.push({
                 id: b.bid || b.id,
                 kind: 'borrowed',
@@ -785,7 +797,7 @@ export function App() {
                 subtext: cleanSplitText(b.description) || 'Personal loan',
                 amount,
                 paidAmount: paid,
-                accountId: b.accountId || defaultAcc,
+                accountId: b.accountId || null,
                 date: b.borrowedAt || b.createdAt,
                 dueDate: b.dueAt,
                 status: b.status,
@@ -817,16 +829,11 @@ export function App() {
               !loanTombstones.has(l.id) && 
               !pendingDeletedLoanIdsRef.current.has(l.id)
             );
-            const defaultAcc = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid || null;
             const merged = dedupeById([
               ...pendingOptimistic.filter((p) => !serverIds.has(p.id)),
               ...mappedLoans.map((ml) => {
                 const existing = prevMap.get(ml.id);
-                return {
-                  ...existing,
-                  ...ml,
-                  accountId: ml.accountId || existing?.accountId || defaultAcc,
-                };
+                return { ...existing, ...ml };
               }),
             ]);
 
@@ -1108,6 +1115,29 @@ export function App() {
     setEditingAccount(null);
   }, []);
 
+  /** Show the effect of a change on account balances straight away; the next refresh confirms it */
+  const adjustBalances = useCallback((uid: string, changes: BalanceChange[]) => {
+    setAccounts((prev) => {
+      const updated = prev.map((a) => {
+        const delta = changes
+          .filter(([accountId]) => accountId && (accountId === a.aid || accountId === a.id))
+          .reduce((sum, [, amount]) => sum + amount, 0);
+        return delta === 0 ? a : { ...a, balance: Math.round((Number(a.balance ?? a.initialBalance ?? 0) + delta) * 100) / 100 };
+      });
+      saveStoredAccounts(updated, uid);
+      return updated;
+    });
+  }, []);
+
+  /**
+   * Records of a deleted account have no account. The edit forms preselect the default one for them,
+   * so ignore that choice; otherwise fixing a typo would move old money into the current balance.
+   */
+  const keepUnassigned = useCallback(<T extends { accountId?: string | null }>(original: T | undefined, edited: T): T => {
+    const defaultId = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
+    return original?.accountId === null && edited.accountId === defaultId ? { ...edited, accountId: null } : edited;
+  }, [accounts]);
+
   const handleSaveAccount = useCallback(async (account: AccountItem) => {
     const isEdit = accounts.some((a) => (a.aid && a.aid === account.id) || a.id === account.id || (account.aid && a.aid === account.aid));
     const targetId = account.aid || account.id;
@@ -1199,6 +1229,7 @@ export function App() {
           throw new Error(data.message || data.error || 'Failed to delete account');
         }
         removePendingOperation(uid, accountId);
+        setSelectedAccountId((prev) => (prev === accountId ? 'ALL' : prev));
         await fetchUserData(token);
         showToast('Account deleted', 'success');
       } catch (err: any) {
@@ -1208,6 +1239,7 @@ export function App() {
         if (targetAcc) {
           setAccounts((prev) => prev.some((a) => a.id === targetAcc.id || a.aid === targetAcc.id) ? prev : [...prev, targetAcc]);
         }
+        fetchUserData(token);
         showToast(err.message || 'Failed to delete account', 'error');
       }
     } else {
@@ -1216,13 +1248,13 @@ export function App() {
     }
   }, [accounts, token, user?.uid, showToast]);
 
-  const handleAddRecordSuccess = useCallback(async (payload?: { kind: string; apiPayload?: any; optimisticData?: any; splitData?: any }) => {
+  const handleAddRecordSuccess = useCallback(async (payload?: { kind: string; apiPayload?: any; optimisticData?: any; expenseData?: TransactionItem; splitData?: any }) => {
     if (!payload) {
       if (token) await fetchUserData(token);
       return;
     }
 
-    const { kind, apiPayload, optimisticData, splitData } = payload;
+    const { kind, apiPayload, optimisticData, expenseData, splitData } = payload;
     const uid = user?.uid || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')!).uid : 'default');
 
     if (kind === 'split' && splitData) {
@@ -1535,6 +1567,20 @@ export function App() {
         return updated;
       });
 
+      const loanAccountId = optimisticData.accountId || apiPayload?.accountId || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
+      const loanChanges: BalanceChange[] = [[loanAccountId, loanCash(optimisticData)]];
+      // The lender paid for something directly: show that expense next to the loan
+      if (expenseData) {
+        loanChanges.push([loanAccountId, transactionCash(expenseData)]);
+        recentlyAddedTxIdsRef.current.add(expenseData.id);
+        setTransactions((prev) => {
+          const updated = sortTransactionsDesc([expenseData, ...prev]);
+          localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+          return updated;
+        });
+      }
+      adjustBalances(uid, loanChanges);
+
       if (token && apiPayload) {
         const endpoint = kind === 'borrowed' ? '/api/finance/borrowed' : '/api/finance/lent';
         const loanPayload = {
@@ -1567,6 +1613,15 @@ export function App() {
             }
             removePendingOperation(uid, optimisticData.id);
             const data = await res.json();
+            if (expenseData && data.transaction) {
+              recentlyAddedTxIdsRef.current.delete(expenseData.id);
+              tempIdToRealIdMap.current.set(expenseData.id, data.transaction.tid);
+              setTransactions((prev) => {
+                const updated = dedupeById(prev.map((t) => (t.id === expenseData.id ? { ...t, id: data.transaction.tid } : t)));
+                localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+                return updated;
+              });
+            }
             if (data.loan) {
               const realLoanId = data.loan.lid || data.loan.bid || data.loan.id || optimisticData.id;
               recentlyAddedLoanIdsRef.current.add(realLoanId);
@@ -1603,11 +1658,20 @@ export function App() {
               localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
               return updated;
             });
+            if (expenseData) {
+              recentlyAddedTxIdsRef.current.delete(expenseData.id);
+              setTransactions((prev) => {
+                const updated = prev.filter((t) => t.id !== expenseData.id);
+                localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+                return updated;
+              });
+            }
+            adjustBalances(uid, loanChanges.map(([id, delta]) => [id, -delta]));
             showToast(err.message || 'Unable to save loan. Reverted.', 'error');
           });
       }
     }
-  }, [token, user?.uid, showToast]);
+  }, [token, user?.uid, accounts, selectedAccountId, adjustBalances, showToast]);
 
   const handleTransactionSuccess = useCallback(async (action?: EditTransactionAction) => {
     if (!action) {
@@ -1618,7 +1682,6 @@ export function App() {
     const uid = user?.uid || (localStorage.getItem('user') ? JSON.parse(localStorage.getItem('user')!).uid : 'default');
     const prevTransactions = transactions;
     const prevLoans = loans;
-    const prevAccounts = accounts;
 
     if (action.type === 'delete' && action.originalId) {
       const deleteId = action.originalId;
@@ -1639,6 +1702,9 @@ export function App() {
         return updated;
       });
 
+      const undoCash: BalanceChange[] = targetTx ? [[targetTx.accountId, transactionCash(targetTx)]] : [];
+      adjustBalances(uid, undoCash.map(([id, cash]) => [id, -cash]));
+
       if (token) {
         apiFetch(`/api/finance/transactions/${deleteId}`, {
           method: 'DELETE',
@@ -1650,7 +1716,7 @@ export function App() {
               throw new Error(data.message || data.error || 'Failed to delete transaction.');
             }
             removePendingOperation(uid, deleteId);
-            fetchUserData(token, false);
+            fetchUserData(token); // Loans too: deleting a repayment reopens its loan
           })
           .catch((err) => {
             console.error('[Optimistic] Delete transaction failed, reverting:', err);
@@ -1660,27 +1726,27 @@ export function App() {
             if (targetTx) {
               setTransactions((prev) => prev.some((t) => t.id === targetTx.id) ? prev : [targetTx, ...prev]);
             }
+            adjustBalances(uid, undoCash);
             showToast(err.message || 'Failed to delete transaction. Reverted.', 'error');
           });
       } else {
         removePendingOperation(uid, deleteId);
       }
     } else if (action.type === 'update' && action.data && action.originalId) {
-      const updatedData = action.data;
       const targetId = action.originalId;
+      const mappedRealId = tempIdToRealIdMap.current.get(targetId);
+      const oldTx = prevTransactions.find((t) => t.id === targetId || (mappedRealId && t.id === mappedRealId));
+      const updatedData = keepUnassigned(oldTx, action.data);
 
       // Lock in pending edited and locally modified map so local dashboard edit ALWAYS wins over any background sync/cache
       pendingEditedTxRef.current.set(targetId, updatedData);
       locallyModifiedTxRef.current.set(targetId, { tx: updatedData, timestamp: Date.now() });
 
       // If this targetId is a temp ID that was already mapped to a real DB id, also register under the real DB id
-      const mappedRealId = tempIdToRealIdMap.current.get(targetId);
       if (mappedRealId) {
         pendingEditedTxRef.current.set(mappedRealId, { ...updatedData, id: mappedRealId });
         locallyModifiedTxRef.current.set(mappedRealId, { tx: { ...updatedData, id: mappedRealId }, timestamp: Date.now() });
       }
-
-      const oldTx = prevTransactions.find((t) => t.id === targetId || (mappedRealId && t.id === mappedRealId));
 
       // Instant local state update (0ms reflection)
       setTransactions((prev) => {
@@ -1695,30 +1761,10 @@ export function App() {
       });
 
       // Instant local account balance recalculation
-      if (oldTx) {
-        const oldImpact = oldTx.type === 'INCOME' ? Number(oldTx.amount) : -Number(oldTx.amount);
-        const newImpact = updatedData.type === 'INCOME' ? Number(updatedData.amount) : -Number(updatedData.amount);
-        const oldAccId = oldTx.accountId;
-        const newAccId = updatedData.accountId;
-
-        setAccounts((prev) => {
-          const updated = prev.map((a) => {
-            const accId = a.aid || a.id;
-            if (oldAccId === newAccId && accId === oldAccId) {
-              return { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) + (newImpact - oldImpact) };
-            }
-            if (accId === oldAccId) {
-              return { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) - oldImpact };
-            }
-            if (accId === newAccId) {
-              return { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) + newImpact };
-            }
-            return a;
-          });
-          localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(updated));
-          return updated;
-        });
-      }
+      const balanceChanges: BalanceChange[] = oldTx
+        ? [[oldTx.accountId, -transactionCash(oldTx)], [updatedData.accountId, transactionCash(updatedData)]]
+        : [];
+      adjustBalances(uid, balanceChanges);
 
       if (token) {
         const effectiveApiId = mappedRealId || targetId;
@@ -1779,170 +1825,118 @@ export function App() {
               });
             }
 
-            // NOTE: Do NOT call fetchUserData() immediately here.
-            // The dashboard state already has the updated transaction and accurate account balance.
-            // Calling fetchUserData immediately triggers a race condition against Redis/memory caches.
             pendingEditedTxRef.current.delete(targetId);
             if (serverTx?.tid && serverTx.tid !== targetId) {
               pendingEditedTxRef.current.delete(serverTx.tid);
             }
+            // Confirms the balances. The edit itself is kept by locallyModifiedTxRef.
+            fetchUserData(token);
           })
           .catch((err) => {
             console.error('[Optimistic] Update transaction failed, reverting:', err);
             pendingEditedTxRef.current.delete(targetId);
             locallyModifiedTxRef.current.delete(targetId);
+            if (mappedRealId) {
+              pendingEditedTxRef.current.delete(mappedRealId);
+              locallyModifiedTxRef.current.delete(mappedRealId);
+            }
             setTransactions(prevTransactions);
-            setAccounts(prevAccounts);
             localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(prevTransactions));
-            localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(prevAccounts));
+            adjustBalances(uid, balanceChanges.map(([id, delta]) => [id, -delta]));
             showToast(err.message || 'Failed to update transaction. Reverted.', 'error');
           });
       }
-    } else if (action.type === 'convert_to_loan' && action.originalId && action.loanData) {
-      const { kind, apiPayload, optimisticData } = action.loanData;
-      // 1. Remove from transactions optimistically
+    } else if (action.originalId && (action.loanData || action.splitData)) {
+      const { loanData, splitData } = action;
+      const originalId = tempIdToRealIdMap.current.get(action.originalId) || action.originalId;
+      if (token && originalId.startsWith('temp-')) {
+        showToast('This transaction is still being saved. Please try again in a moment.', 'error');
+        return;
+      }
+
+      const oldTx = transactions.find((t) => t.id === action.originalId || t.id === originalId);
+      const splitTx = splitData?.userShareTransaction;
+      const newTx = splitTx ? { ...splitTx.optimisticData, id: originalId } : null;
+      const newLoans = loanData ? [loanData.optimisticData] : (splitData?.lentEntries || []).map((e) => e.optimisticData);
+      const removesTransaction = Boolean(loanData);
+      const isOriginal = (t: TransactionItem) => t.id === action.originalId || t.id === originalId;
+
+      const balanceChanges: BalanceChange[] = newLoans.map((l) => [l.accountId, loanCash(l)]);
+      if (oldTx && (removesTransaction || newTx)) balanceChanges.push([oldTx.accountId, -transactionCash(oldTx)]);
+      if (newTx) balanceChanges.push([newTx.accountId, transactionCash(newTx)]);
+
+      // 1. Show the result straight away
+      if (removesTransaction) pendingDeletedTxIdsRef.current.add(originalId);
+      locallyModifiedTxRef.current.delete(originalId);
+      newLoans.forEach((l) => recentlyAddedLoanIdsRef.current.add(l.id));
       setTransactions((prev) => {
-        const updated = prev.filter((t) => t.id !== action.originalId);
+        const updated = removesTransaction
+          ? prev.filter((t) => !isOriginal(t))
+          : prev.map((t) => (newTx && isOriginal(t) ? newTx : t));
         localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
         return updated;
       });
-      // 2. Add to loans optimistically
       setLoans((prev) => {
-        const updated = [optimisticData, ...prev];
+        const updated = [...newLoans, ...prev];
         localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
         return updated;
       });
+      adjustBalances(uid, balanceChanges);
 
-      if (token) {
-        const endpoint = kind === 'borrowed' ? '/api/finance/borrowed' : '/api/finance/lent';
-        Promise.all([
-          apiFetch(`/api/finance/transactions/${action.originalId}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${token}` },
-          }),
-          apiFetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify(apiPayload),
-          }),
-        ])
-          .then(async ([, createRes]) => {
-            if (!createRes.ok) {
-              const errData = await createRes.json().catch(() => ({}));
-              throw new Error(errData.message || errData.error || 'Failed to create loan record');
-            }
-            const data = await createRes.json();
-            if (data.loan) {
-              const realLoanId = data.loan.lid || data.loan.bid || data.loan.id || optimisticData.id;
-              const fallbackAcc = (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
-              const realItem: LoanItem = {
-                ...optimisticData,
-                id: realLoanId,
-                accountId: data.loan.accountId || optimisticData.accountId || fallbackAcc,
-              };
-              setLoans((prev) => {
-                const updated = prev.map((l) => (l.id === optimisticData.id ? realItem : l));
-                localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
-                return updated;
-              });
-            }
-            fetchUserData(token, false);
-            showToast(`Converted to ${kind === 'lent' ? 'Lent' : 'Borrowed'} record!`, 'success');
-          })
-          .catch((err) => {
-            console.error('[Convert to loan failed]:', err);
-            setTransactions(prevTransactions);
-            setLoans(prevLoans);
-            localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(prevTransactions));
-            localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(prevLoans));
-            showToast(err.message || 'Failed to convert transaction.', 'error');
+      const successMessage = loanData
+        ? `Converted to ${loanData.kind === 'lent' ? 'Lent' : 'Borrowed'} record!`
+        : 'Transaction split and recorded to loans!';
+      if (!token) {
+        showToast(successMessage, 'success');
+        return;
+      }
+
+      // 2. Save it in one request, so the transaction and the loans change together or not at all
+      const requestId = loanData?.apiPayload.clientRequestId || splitData?.lentEntries[0]?.apiPayload.clientRequestId;
+      apiFetch(`/api/finance/transactions/${originalId}/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(
+          loanData
+            ? { to: loanData.kind, loan: loanData.apiPayload, clientRequestId: requestId }
+            : {
+                to: 'split',
+                transaction: splitTx?.apiPayload,
+                lent: splitData?.lentEntries.map((e) => e.apiPayload),
+                clientRequestId: requestId,
+              }
+        ),
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.message || data.error || 'Failed to convert transaction.');
+
+          const realIds = new Map<string, string>(
+            newLoans.map((l, index) => [l.id, data.loans?.[index]?.id || l.id])
+          );
+          newLoans.forEach((l) => recentlyAddedLoanIdsRef.current.delete(l.id));
+          setLoans((prev) => {
+            const updated = dedupeById(prev.map((l) => (realIds.has(l.id) ? { ...l, id: realIds.get(l.id)! } : l)));
+            localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
+            return updated;
           });
-      } else {
-        showToast(`Converted to ${kind === 'lent' ? 'Lent' : 'Borrowed'} record!`, 'success');
-      }
-    } else if (action.type === 'convert_to_split' && action.originalId && action.splitData) {
-      const { userShareTransaction, lentEntries } = action.splitData;
-
-      // 1. Update user share in transactions optimistically
-      if (userShareTransaction) {
-        setTransactions((prev) => {
-          const updated = prev.map((t) => (t.id === action.originalId ? userShareTransaction.optimisticData : t));
-          localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
-          return updated;
+          fetchUserData(token);
+          showToast(successMessage, 'success');
+        })
+        .catch((err) => {
+          console.error('[Optimistic] Convert transaction failed, reverting:', err);
+          pendingDeletedTxIdsRef.current.delete(originalId);
+          newLoans.forEach((l) => recentlyAddedLoanIdsRef.current.delete(l.id));
+          setTransactions(prevTransactions);
+          setLoans(prevLoans);
+          localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(prevTransactions));
+          localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(prevLoans));
+          adjustBalances(uid, balanceChanges.map(([id, delta]) => [id, -delta]));
+          fetchUserData(token);
+          showToast(err.message || 'Failed to convert transaction.', 'error');
         });
-
-        if (token) {
-          apiFetch(`/api/finance/transactions/${action.originalId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify(userShareTransaction.apiPayload),
-          }).catch((err) => console.error('[Split update transaction share failed]:', err));
-        }
-      } else {
-        // No user share left (100% split to friends)
-        setTransactions((prev) => {
-          const updated = prev.filter((t) => t.id !== action.originalId);
-          localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
-          return updated;
-        });
-
-        if (token) {
-          apiFetch(`/api/finance/transactions/${action.originalId}`, {
-            method: 'DELETE',
-            headers: { Authorization: `Bearer ${token}` },
-          }).catch((err) => console.error('[Split delete full transaction failed]:', err));
-        }
-      }
-
-      // 2. Add friends' shares to loans optimistically
-      if (lentEntries && lentEntries.length > 0) {
-        const optimisticLoans = lentEntries.map((e) => e.optimisticData);
-        setLoans((prev) => {
-          const updated = [...optimisticLoans, ...prev];
-          localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
-          return updated;
-        });
-
-        if (token) {
-          Promise.all(
-            lentEntries.map((e) =>
-              apiFetch('/api/finance/lent', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                body: JSON.stringify(e.apiPayload),
-              })
-                .then(async (res) => {
-                  if (res.ok) {
-                    const data = await res.json();
-                    if (data.loan) {
-                      const realLoanId = data.loan.lid || data.loan.bid || data.loan.id || e.optimisticData.id;
-                      const fallbackAcc = (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
-                      const realItem: LoanItem = {
-                        ...e.optimisticData,
-                        id: realLoanId,
-                        accountId: data.loan.accountId || e.optimisticData.accountId || fallbackAcc,
-                        isSplit: true,
-                      };
-                      setLoans((prev) => {
-                        const updated = prev.map((l) => (l.id === e.optimisticData.id ? realItem : l));
-                        localStorage.setItem(`finatle_cache_loans_${uid}`, JSON.stringify(updated));
-                        return updated;
-                      });
-                    }
-                  }
-                })
-            )
-          )
-            .then(() => {
-              if (token) fetchUserData(token, true);
-            })
-            .catch((err) => console.error('[Split create lent loans failed]:', err));
-        }
-      }
-
-      showToast('Transaction split and recorded to loans!', 'success');
     }
-  }, [token, user?.uid, transactions, loans, showToast]);
+  }, [token, user?.uid, transactions, loans, keepUnassigned, adjustBalances, showToast]);
 
   const handleLoanSuccess = useCallback(async (action?: {
     type: 'update' | 'delete';
@@ -1986,6 +1980,16 @@ export function App() {
         return updated;
       });
 
+      // Its repayment transaction goes with it
+      const repayments = transactions.filter(isRepaymentOf(deleteId));
+      const undoCash: BalanceChange[] = targetLoan ? [[targetLoan.accountId, loanCash(targetLoan)]] : [];
+      setTransactions((prev) => {
+        const updated = prev.filter((t) => !isRepaymentOf(deleteId)(t));
+        localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+        return updated;
+      });
+      adjustBalances(uid, undoCash.map(([id, cash]) => [id, -cash]));
+
       if (token && targetLoan) {
         const endpoint = targetLoan.kind === 'borrowed'
           ? `/api/finance/borrowed/${deleteId}`
@@ -2011,6 +2015,8 @@ export function App() {
             if (targetLoan) {
               setLoans((prev) => prev.some((l) => l.id === targetLoan.id) ? prev : [targetLoan, ...prev]);
             }
+            setTransactions((prev) => sortTransactionsDesc(dedupeById([...repayments, ...prev])));
+            adjustBalances(uid, undoCash);
             showToast(err.message || 'Failed to delete loan. Reverted.', 'error');
           });
       } else {
@@ -2018,10 +2024,16 @@ export function App() {
       }
     } else if (action.type === 'update' && action.data && action.originalId) {
       const fallbackAccId = (selectedAccountId !== 'ALL' ? selectedAccountId : undefined) || accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
-      const updatedData: LoanItem = {
+      const oldLoan = loans.find((l) => l.id === action.originalId);
+      const updatedData: LoanItem = keepUnassigned(oldLoan, {
         ...action.data,
         accountId: action.data.accountId || fallbackAccId,
-      };
+      });
+      const balanceChanges: BalanceChange[] = [
+        ...(oldLoan ? [[oldLoan.accountId, -loanCash(oldLoan)] as BalanceChange] : []),
+        [updatedData.accountId, loanCash(updatedData)],
+      ];
+      adjustBalances(uid, balanceChanges);
       setLoans((prev) => {
         const updated = prev.map((l) => (l.id === action.originalId ? updatedData : l));
         updated.sort((a, b) => {
@@ -2046,6 +2058,9 @@ export function App() {
         const optTx: TransactionItem = {
           ...extraTx.optimisticData,
           accountId: currentTargetAccId,
+          ...(updatedData.kind === 'borrowed'
+            ? { expenseAmount: Math.max(0, Number(extraTx.optimisticData.amount) - Number(updatedData.amount)) }
+            : {}),
         };
         currentOptTx = optTx;
 
@@ -2056,15 +2071,16 @@ export function App() {
           localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
           return updated;
         });
+      }
 
-        if (currentTargetAccId) {
-          const delta = optTx.type === 'EXPENSE' ? -Number(optTx.amount) : Number(optTx.amount);
-          setAccounts((prev) => {
-            const updated = prev.map((a) => (a.aid === currentTargetAccId || a.id === currentTargetAccId) ? { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) + delta } : a);
-            localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(updated));
-            return updated;
-          });
-        }
+      // A reopened loan loses its repayment transaction
+      const removedRepayments = updatedData.status === 'PAID' ? [] : transactions.filter(isRepaymentOf(action.originalId));
+      if (removedRepayments.length > 0) {
+        setTransactions((prev) => {
+          const updated = prev.filter((t) => !removedRepayments.some((r) => r.id === t.id));
+          localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
+          return updated;
+        });
       }
 
       if (token && action.apiPayload) {
@@ -2075,7 +2091,7 @@ export function App() {
         apiFetch(endpoint, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify(action.apiPayload),
+          body: JSON.stringify({ ...action.apiPayload, accountId: updatedData.accountId || undefined }),
         })
           .then(async (res) => {
             if (!res.ok) {
@@ -2097,7 +2113,7 @@ export function App() {
                 statusLabel: returnedLoan.status === 'PAID' ? 'Settled' : returnedLoan.status === 'PARTIAL' ? `Part (₹${returnedLoan.paidAmount})` : updatedData.kind === 'lent' ? 'Yet to receive' : 'Yet to pay',
                 date: returnedLoan.lentAt ? new Date(returnedLoan.lentAt).toISOString() : returnedLoan.borrowedAt ? new Date(returnedLoan.borrowedAt).toISOString() : updatedData.date,
                 dueDate: returnedLoan.dueAt ? new Date(returnedLoan.dueAt).toISOString() : updatedData.dueDate,
-                accountId: returnedLoan.accountId || updatedData.accountId || fallbackAccId,
+                accountId: returnedLoan.accountId || null,
               };
               setLoans((prev) => {
                 const updated = prev.map((l) => (l.id === action.originalId || l.id === realId ? finalLoan : l));
@@ -2134,6 +2150,7 @@ export function App() {
                 amount: Number(serverTx.amount ?? (currentOptTx?.amount || 0)),
                 type: serverTx.type || (isBorrowed ? 'EXPENSE' : 'INCOME'),
                 accountId: serverTx.accountId || currentTargetAccId || fallbackAccId,
+                expenseAmount: currentOptTx?.expenseAmount,
               };
 
               setTransactions((prev) => {
@@ -2179,21 +2196,17 @@ export function App() {
                 localStorage.setItem(`finatle_cache_tx_${uid}`, JSON.stringify(updated));
                 return updated;
               });
-              if (currentTargetAccId) {
-                const delta = -Number(currentOptTx.amount);
-                setAccounts((prev) => {
-                  const updated = prev.map((a) => (a.aid === currentTargetAccId || a.id === currentTargetAccId) ? { ...a, balance: Number(a.balance ?? a.initialBalance ?? 0) + delta } : a);
-                  localStorage.setItem(`finatle_accounts_${uid}`, JSON.stringify(updated));
-                  return updated;
-                });
-              }
             }
+            if (removedRepayments.length > 0) {
+              setTransactions((prev) => sortTransactionsDesc(dedupeById([...removedRepayments, ...prev])));
+            }
+            adjustBalances(uid, balanceChanges.map(([id, delta]) => [id, -delta]));
             showToast(err?.message || 'Failed to update loan. Reverted.', 'error');
             throw err;
           });
       }
     }
-  }, [token, user?.uid, loans, accounts, selectedAccountId, showToast, fetchUserData]);
+  }, [token, user?.uid, loans, transactions, accounts, selectedAccountId, keepUnassigned, adjustBalances, showToast, fetchUserData]);
 
   const handleEditTransaction = useCallback((transaction: TransactionItem) => {
     setEditingTransaction(transaction);
@@ -2758,13 +2771,11 @@ export function App() {
     }
   }, [token, user, selectedAccountId, showToast, fetchUserData]);
 
-  const defaultAccountId = accounts.find((a) => a.isDefault)?.aid || accounts[0]?.aid;
-
   // Filter transactions strictly by selected account (if not 'ALL')
   const accountTransactions = useMemo(() => {
     if (selectedAccountId === 'ALL' || !selectedAccountId) return transactions;
-    return transactions.filter((t) => (t.accountId || defaultAccountId) === selectedAccountId);
-  }, [transactions, selectedAccountId, defaultAccountId]);
+    return transactions.filter((t) => t.accountId === selectedAccountId);
+  }, [transactions, selectedAccountId]);
 
   // Filter transactions according to search input (memoized)
   const filteredTransactions = useMemo(() => {
@@ -2778,8 +2789,8 @@ export function App() {
   // Filter loans strictly by selected account (if not 'ALL')
   const accountLoans = useMemo(() => {
     if (selectedAccountId === 'ALL' || !selectedAccountId) return loans;
-    return loans.filter((l) => (l.accountId || defaultAccountId) === selectedAccountId);
-  }, [loans, selectedAccountId, defaultAccountId]);
+    return loans.filter((l) => l.accountId === selectedAccountId);
+  }, [loans, selectedAccountId]);
 
   const filteredLoans = useMemo(() => {
     if (!searchQuery.trim()) return accountLoans;
@@ -2809,81 +2820,12 @@ export function App() {
       .filter((t) => t.type === 'EXPENSE')
       .reduce((sum, t) => sum + getPersonalExpenseAmount(t), 0);
 
-    // Full cash outflow for account balance calculation
-    const cashOutflowExp = accountTransactions
-      .filter((t) => t.type === 'EXPENSE')
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-
-    const paidBackTxNames = new Set(
-      transactions
-        .filter((t) => t.category && t.category.toLowerCase().includes('paid back'))
-        .map((t) => ((t as any).description || (t as any).name || (t as any).title || '').trim().toLowerCase())
-    );
-
-    const isLentPaidBack = (loan: any) => {
-      const name = (loan.personName || loan.title || '').trim().toLowerCase();
-      return loan.kind === 'lent' && loan.status === 'PAID' && name && paidBackTxNames.has(name);
-    };
-
-    const getLoanPaid = (l: any) => {
-      if (isLentPaidBack(l)) {
-        return 0;
-      }
-      if (l.paidAmount !== undefined && l.paidAmount !== null) {
-        return Number(l.paidAmount);
-      }
-      return l.status === 'PAID' ? Number(l.amount) : 0;
-    };
-
-    const lentOut = accountLoans
-      .filter((l) => l.kind === 'lent' && !l.isSplit)
-      .reduce((sum, l) => sum + Math.max(0, Number(l.amount) - getLoanPaid(l)), 0);
-
-    const borrowedOut = accountLoans
-      .filter((l) => l.kind === 'borrowed')
-      .reduce(
-        (sum, l) =>
-          sum +
-          Math.max(
-            0,
-            Number(l.amount) -
-              Number(l.paidAmount !== undefined ? l.paidAmount : l.status === 'PAID' ? l.amount : 0)
-          ),
-        0
-      );
-
+    // The server works out account balances; every other screen shows the same numbers
     const activeAccount = selectedAccountId !== 'ALL'
       ? accounts.find((a) => (a.aid || a.id) === selectedAccountId)
       : null;
-
-    const totalInitialBalance = activeAccount
-      ? Number(activeAccount.initialBalance || 0)
-      : accounts.reduce((sum, a) => sum + Number(a.initialBalance || 0), 0);
-
-    const savings = totalInitialBalance + inc - cashOutflowExp - lentOut;
-
-    // Available balance in the current account (all-time true balance: initial balance + all incomes - all expenses - all lent out)
-    const allAccountTransactions = selectedAccountId !== 'ALL'
-      ? transactions.filter((t) => t.accountId === selectedAccountId)
-      : transactions;
-
-    const allAccountLoans = selectedAccountId !== 'ALL'
-      ? loans.filter((l) => (l.accountId || defaultAccountId) === selectedAccountId)
-      : loans;
-
-    const allTimeInc = allAccountTransactions
-      .filter((t) => t.type === 'INCOME')
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-
-    const allTimeExp = allAccountTransactions
-      .filter((t) => t.type === 'EXPENSE')
-      .reduce((sum, t) => sum + Number(t.amount), 0);
-
-    const allTimeLentOut = allAccountLoans
-      .filter((l) => l.kind === 'lent' && !l.isSplit)
-      .reduce((sum, l) => sum + Math.max(0, Number(l.amount) - getLoanPaid(l)), 0);
-
-    const currentAvailableBal = totalInitialBalance + allTimeInc - allTimeExp - allTimeLentOut;
+    const availableBal = (activeAccount ? [activeAccount] : accounts)
+      .reduce((sum, a) => sum + Number(a.balance ?? a.initialBalance ?? 0), 0);
 
     const pendingTotal = accountLoans.reduce((sum, l) => {
       const paid = Number(
@@ -2904,17 +2846,14 @@ export function App() {
     return {
       totalIncome: inc,
       totalExpense: exp,
-      lentOutstanding: lentOut,
-      borrowedOutstanding: borrowedOut,
-      netSavings: savings,
-      availableBalance: currentAvailableBal,
+      availableBalance: Math.round(availableBal * 100) / 100,
       pendingSettlementsTotal: pendingTotal,
       pendingSettlementsCount: pCount,
       lentCount: lCount,
       borrowedCount: bCount,
       settlementDetails: details,
     };
-  }, [accountTransactions, accountLoans, selectedAccountId, accounts, transactions, loans]);
+  }, [accountTransactions, accountLoans, selectedAccountId, accounts]);
 
   const canSettleLoan = useCallback(
     (loan: LoanItem) => {
@@ -2932,8 +2871,10 @@ export function App() {
     accountTransactions
       .filter((t) => t.type === 'EXPENSE')
       .forEach((t) => {
+        const amount = getPersonalExpenseAmount(t);
+        if (amount === 0) return;
         const cat = (t.category === 'General' || !t.category) ? 'Groceries' : t.category;
-        map[cat] = (map[cat] || 0) + getPersonalExpenseAmount(t);
+        map[cat] = (map[cat] || 0) + amount;
       });
 
     const cats: CategoryExpense[] = Object.entries(map).map(([name, amount]) => ({

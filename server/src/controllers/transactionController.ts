@@ -17,6 +17,15 @@ export async function updateTransaction(req: AuthenticatedRequest, res: Response
   return sendSuccess(res, result);
 }
 
+export async function convertTransaction(req: AuthenticatedRequest, res: Response) {
+  const result = await TransactionService.convertTransaction(
+    req.user?.userId,
+    req.params.transactionId,
+    req.body
+  );
+  return sendSuccess(res, result);
+}
+
 export async function deleteTransaction(req: AuthenticatedRequest, res: Response) {
   const result = await TransactionService.deleteTransaction(
     req.user?.userId,
